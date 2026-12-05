@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { findLatestStandalone, isHelperStem, launchLatestStandalone, type SpawnPort } from '../src/core/standaloneBuild'
 import { fakeFs } from './fakeFs'
+import type { FsPort } from '../src/core/fs'
 
 const P = 'H:/proj/Millenia'
 const VS = (cfg: string, file = 'Millenia.exe') => `${P}/Builds/VisualStudio2026/x64/${cfg}/Standalone Plugin/${file}`
@@ -72,9 +73,9 @@ describe('findLatestStandalone', () => {
     expect(r).toMatchObject({ present: true, exePath: good })
   })
 
-  it('never throws even if stat rejects', async () => {
+  it('never throws even if lstat rejects', async () => {
     const f = VS('Release')
-    const fs = { ...fakeFs({ [f]: 'x' }), stat: async () => { throw new Error('boom') } }
+    const fs = { ...fakeFs({ [f]: 'x' }), lstat: async () => { throw new Error('boom') } }
     expect(await findLatestStandalone(P, fs)).toEqual({ ok: true, present: false })
   })
 
@@ -83,7 +84,7 @@ describe('findLatestStandalone', () => {
     const base = fakeFs({ [f]: 'x' }, { mtimes: { [f]: 7 } })
     // Adapter that maps backslash paths to the fake's forward-slash keys.
     const n = (p: string) => p.replace(/\\/g, '/')
-    const fs = { ...base, listDir: (p: string) => base.listDir(n(p)), stat: (p: string) => base.stat(n(p)), pathExists: (p: string) => base.pathExists(n(p)) }
+    const fs = { ...base, listDir: (p: string) => base.listDir(n(p)), stat: (p: string) => base.stat(n(p)), lstat: (p: string) => base.lstat(n(p)), realpath: async (p: string) => p, pathExists: (p: string) => base.pathExists(n(p)) }
     const r = await findLatestStandalone('H:\\proj\\Millenia', fs)
     expect(r).toMatchObject({ present: true, exePath: 'H:\\proj\\Millenia\\Builds\\VisualStudio2026\\x64\\Release\\Standalone Plugin\\Millenia.exe' })
   })
@@ -150,7 +151,7 @@ describe('scan bounds', () => {
           stats.inFlight--
         }
       }
-    return { stats, fs: { ...fs, listDir: wrap(fs.listDir, true), stat: wrap(fs.stat, false) } as typeof fs }
+    return { stats, fs: { ...fs, listDir: wrap(fs.listDir, true), stat: wrap(fs.stat, false), lstat: wrap(fs.lstat, false) } as typeof fs }
   }
 
   const wide = (n: number) => {
@@ -223,10 +224,45 @@ describe('scan bounds', () => {
   })
 })
 
+const norm = (p: string) => p.replace(/\\/g, '/')
+const inside = (root: string, target: string) => norm(target) === norm(root) || norm(target).startsWith(norm(root) + '/')
+
+describe('findLatestStandalone link policy', () => {
+  const dir = `${P}/Builds/VisualStudio2026/x64/Release/Standalone Plugin`
+
+  it('ignores an exe that is a symlink/junction even when it is the newest', async () => {
+    const link = VS('Release', 'Evil.exe')
+    const real = VS('Release', 'Real.exe')
+    const fs = fakeFs({ [link]: 'x', [real]: 'x' }, { links: { [link]: 'C:/outside/evil.exe' }, mtimes: { [link]: 999, [real]: 1 } })
+    expect(await findLatestStandalone(P, fs)).toMatchObject({ present: true, exePath: real })
+  })
+
+  it('reports absent when the only exe is a link', async () => {
+    const link = VS('Release', 'Evil.exe')
+    const fs = fakeFs({ [link]: 'x' }, { links: { [link]: 'C:/outside/evil.exe' } })
+    expect(await findLatestStandalone(P, fs)).toEqual({ ok: true, present: false })
+  })
+
+  it('does not descend into a linked Standalone folder', async () => {
+    const fs = fakeFs({ [VS('Release')]: 'x' }, { links: { [dir]: 'C:/outside' } })
+    expect(await findLatestStandalone(P, fs)).toEqual({ ok: true, present: false })
+  })
+
+  it('does not descend into a linked intermediate folder', async () => {
+    const fs = fakeFs({ [VS('Release')]: 'x' }, { links: { [`${P}/Builds/VisualStudio2026/x64`]: 'C:/outside' } })
+    expect(await findLatestStandalone(P, fs)).toEqual({ ok: true, present: false })
+  })
+
+  it('ignores a linked build root', async () => {
+    const fs = fakeFs({ [VS('Release')]: 'x' }, { links: { [`${P}/Builds`]: 'C:/outside' } })
+    expect(await findLatestStandalone(P, fs)).toEqual({ ok: true, present: false })
+  })
+})
+
 describe('launchLatestStandalone', () => {
   it('does not spawn when no build exists', async () => {
     const spawn = vi.fn<SpawnPort>()
-    const r = await launchLatestStandalone(P, { fs: fakeFs({}), spawn })
+    const r = await launchLatestStandalone(P, { fs: fakeFs({}), spawn, isInside: inside })
     expect(r).toEqual({ ok: false, error: 'No standalone build found' })
     expect(spawn).not.toHaveBeenCalled()
   })
@@ -234,7 +270,7 @@ describe('launchLatestStandalone', () => {
   it('spawns the discovered exe with its own folder as cwd', async () => {
     const f = VS('Release')
     const spawn = vi.fn<SpawnPort>(async () => ({ ok: true }))
-    const r = await launchLatestStandalone(P, { fs: fakeFs({ [f]: 'x' }), spawn })
+    const r = await launchLatestStandalone(P, { fs: fakeFs({ [f]: 'x' }), spawn, isInside: inside })
     expect(r).toEqual({ ok: true })
     expect(spawn).toHaveBeenCalledWith(f, `${P}/Builds/VisualStudio2026/x64/Release/Standalone Plugin`)
   })
@@ -244,16 +280,93 @@ describe('launchLatestStandalone', () => {
     const f = 'H:/p/Builds/VisualStudio2026/x64/Release/Standalone Plugin/A.exe'
     const base = fakeFs({ [f]: 'x' })
     const n = (p: string) => p.replace(/\\/g, '/')
-    const fs = { ...base, listDir: (p: string) => base.listDir(n(p)), stat: (p: string) => base.stat(n(p)), pathExists: (p: string) => base.pathExists(n(p)) }
-    await launchLatestStandalone('H:\\p', { fs, spawn })
+    const fs = { ...base, listDir: (p: string) => base.listDir(n(p)), stat: (p: string) => base.stat(n(p)), lstat: (p: string) => base.lstat(n(p)), realpath: async (p: string) => p, pathExists: (p: string) => base.pathExists(n(p)) }
+    await launchLatestStandalone('H:\\p', { fs, spawn, isInside: inside })
     expect(spawn).toHaveBeenCalledWith('H:\\p\\Builds\\VisualStudio2026\\x64\\Release\\Standalone Plugin\\A.exe', 'H:\\p\\Builds\\VisualStudio2026\\x64\\Release\\Standalone Plugin')
   })
 
   it('propagates spawn failures and never throws', async () => {
     const f = VS('Release')
-    const failing = await launchLatestStandalone(P, { fs: fakeFs({ [f]: 'x' }), spawn: async () => ({ ok: false, error: 'EACCES' }) })
+    const failing = await launchLatestStandalone(P, { fs: fakeFs({ [f]: 'x' }), spawn: async () => ({ ok: false, error: 'EACCES' }), isInside: inside })
     expect(failing).toEqual({ ok: false, error: 'EACCES' })
-    const throwing = await launchLatestStandalone(P, { fs: fakeFs({ [f]: 'x' }), spawn: async () => { throw new Error('kaboom') } })
+    const throwing = await launchLatestStandalone(P, { fs: fakeFs({ [f]: 'x' }), spawn: async () => { throw new Error('kaboom') }, isInside: inside })
     expect(throwing).toEqual({ ok: false, error: 'kaboom' })
+  })
+  describe('launch-time verification', () => {
+    const f = VS('Release')
+    /** From the second lstat of `f` on (i.e. after discovery), report `patch`; everything else is untouched. */
+    const swapAfterDiscovery = (base: FsPort, patch: Partial<Awaited<ReturnType<FsPort['lstat']>> & object> | null): FsPort => {
+      let calls = 0
+      return {
+        ...base,
+        lstat: async (p) => {
+          const st = await base.lstat(p)
+          if (p !== f || ++calls < 2) return st
+          return patch === null ? null : { ...st!, ...patch }
+        }
+      }
+    }
+    const run = (fs: FsPort) => {
+      const spawn = vi.fn<SpawnPort>(async () => ({ ok: true }))
+      return launchLatestStandalone(P, { fs, spawn, isInside: inside }).then((r) => ({ r, spawn }))
+    }
+
+    it('does not spawn when the exe became a link after discovery', async () => {
+      const { r, spawn } = await run(swapAfterDiscovery(fakeFs({ [f]: 'x' }), { isSymbolicLink: true, isFile: false }))
+      expect(r).toMatchObject({ ok: false })
+      expect(r.ok === false && r.error).toMatch(/link/i)
+      expect(spawn).not.toHaveBeenCalled()
+    })
+
+    it('does not spawn when the exe vanished after discovery', async () => {
+      const { r, spawn } = await run(swapAfterDiscovery(fakeFs({ [f]: 'x' }), null))
+      expect(r).toMatchObject({ ok: false })
+      expect(r.ok === false && r.error).toMatch(/no longer exists/i)
+      expect(spawn).not.toHaveBeenCalled()
+    })
+
+    it('does not spawn when the exe is no longer a regular file', async () => {
+      const { r, spawn } = await run(swapAfterDiscovery(fakeFs({ [f]: 'x' }), { isFile: false }))
+      expect(r).toMatchObject({ ok: false })
+      expect(r.ok === false && r.error).toMatch(/regular file/i)
+      expect(spawn).not.toHaveBeenCalled()
+    })
+
+    it('does not spawn when the mtime changed between discovery and launch', async () => {
+      const { r, spawn } = await run(swapAfterDiscovery(fakeFs({ [f]: 'x' }, { mtimes: { [f]: 5 } }), { mtimeMs: 6 }))
+      expect(r).toMatchObject({ ok: false })
+      expect(r.ok === false && r.error).toMatch(/changed/i)
+      expect(spawn).not.toHaveBeenCalled()
+    })
+
+    it('does not spawn when the exe realpath is outside the project root', async () => {
+      const base = fakeFs({ [f]: 'x' })
+      const fs: FsPort = { ...base, realpath: async (p) => (p === f ? 'C:/outside/evil.exe' : p) }
+      const { r, spawn } = await run(fs)
+      expect(r).toMatchObject({ ok: false })
+      expect(r.ok === false && r.error).toMatch(/outside the project/i)
+      expect(spawn).not.toHaveBeenCalled()
+    })
+
+    it('does not spawn when the project root itself is a link to somewhere else', async () => {
+      const base = fakeFs({ [f]: 'x' })
+      const fs: FsPort = { ...base, realpath: async (p) => (p === P ? 'C:/elsewhere' : p) }
+      const { r, spawn } = await run(fs)
+      expect(r).toMatchObject({ ok: false })
+      expect(spawn).not.toHaveBeenCalled()
+    })
+
+    it('does not spawn when realpath fails', async () => {
+      const base = fakeFs({ [f]: 'x' })
+      const { r, spawn } = await run({ ...base, realpath: async () => { throw new Error('EPERM') } })
+      expect(r).toMatchObject({ ok: false })
+      expect(spawn).not.toHaveBeenCalled()
+    })
+
+    it('still spawns on the happy path', async () => {
+      const { r, spawn } = await run(fakeFs({ [f]: 'x' }, { mtimes: { [f]: 5 } }))
+      expect(r).toEqual({ ok: true })
+      expect(spawn).toHaveBeenCalledTimes(1)
+    })
   })
 })

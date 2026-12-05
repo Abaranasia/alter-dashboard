@@ -6,6 +6,9 @@ export type StandaloneResult =
   | { ok: false; error: string }
 
 /** Spawns a detached process; resolves once it started or failed to start. Must not throw. */
+/** Lexical containment check (main passes the same `isInside` that guards terminal:startBuild). */
+export type InsidePort = (root: string, target: string) => boolean
+
 export type SpawnPort = (exePath: string, cwd: string) => Promise<{ ok: true } | { ok: false; error: string }>
 
 /**
@@ -95,12 +98,13 @@ async function collectExes(fs: FsPort, limit: Limit, dir: string, config: string
   const entries = await safeList(fs, limit, dir)
   await Promise.all(
     entries
-      .filter((entry) => !entry.isDirectory && isExe(entry.name))
+      .filter((entry) => !entry.isDirectory && !entry.isSymbolicLink && isExe(entry.name))
       .map(async (entry) => {
         const exePath = joinPath(dir, entry.name)
         try {
-          const st = await limit(() => fs.stat(exePath))
-          if (st && !st.isDirectory) out.push({ exePath, mtimeMs: st.mtimeMs, config })
+          // lstat, not stat: a link (or junction) must never become a launch candidate.
+          const st = await limit(() => fs.lstat(exePath))
+          if (st && st.isFile && !st.isSymbolicLink) out.push({ exePath, mtimeMs: st.mtimeMs, config })
         } catch {
           /* unreadable file: ignore */
         }
@@ -134,7 +138,7 @@ async function walk(fs: FsPort, limit: Limit, roots: Level[], maxDirs: number, o
     batch.forEach((l, i) => {
       const config = l.trail[l.trail.length - 1]!
       const underArtefacts = l.trail.length >= 2 && l.trail[l.trail.length - 2]!.endsWith('_artefacts')
-      for (const e of listings[i]!.filter((x) => x.isDirectory && !SKIP_DIR.test(x.name)).sort(byName)) {
+      for (const e of listings[i]!.filter((x) => x.isDirectory && !x.isSymbolicLink && !SKIP_DIR.test(x.name)).sort(byName)) {
         const child = joinPath(l.dir, e.name)
         if (e.name === 'Standalone Plugin' || (e.name === 'Standalone' && underArtefacts)) {
           exeScans.push(collectExes(fs, limit, child, config, out))
@@ -148,23 +152,29 @@ async function walk(fs: FsPort, limit: Limit, roots: Level[], maxDirs: number, o
   }
 }
 
+async function scanBest(projectPath: string, fs: FsPort, opts: ScanOptions): Promise<Candidate | null> {
+  const limit = createLimiter(Math.max(1, opts.concurrency ?? DEFAULT_CONCURRENCY))
+  const found: Candidate[] = []
+  const roots = (await safeList(fs, limit, projectPath))
+    .filter((e) => e.isDirectory && !e.isSymbolicLink && BUILD_ROOT.test(e.name))
+    .sort(byName)
+    .map((r) => ({ dir: joinPath(projectPath, r.name), trail: [r.name] }))
+  await walk(fs, limit, roots, opts.maxDirs ?? DEFAULT_MAX_DIRS, found)
+  if (found.length === 0) return null
+  found.sort((a, b) => b.mtimeMs - a.mtimeMs || (a.exePath < b.exePath ? -1 : a.exePath > b.exePath ? 1 : 0))
+  return found[0]!
+}
+
 /**
  * Newest standalone .exe across all configs and build layouts. Never throws.
- * Cost is bounded (concurrency limit + directory budget); when the budget runs out the best
- * candidate found so far is returned. Ties on mtime are broken by path for determinism.
+ * Symlinks and junctions are never followed or launched: link directories are not descended into and
+ * link files are not candidates. Cost is bounded (concurrency limit + directory budget); when the budget
+ * runs out the best candidate found so far is returned. Ties on mtime are broken by path for determinism.
  */
 export async function findLatestStandalone(projectPath: string, fs: FsPort, opts: ScanOptions = {}): Promise<StandaloneResult> {
   try {
-    const limit = createLimiter(Math.max(1, opts.concurrency ?? DEFAULT_CONCURRENCY))
-    const found: Candidate[] = []
-    const roots = (await safeList(fs, limit, projectPath))
-      .filter((e) => e.isDirectory && BUILD_ROOT.test(e.name))
-      .sort(byName)
-      .map((r) => ({ dir: joinPath(projectPath, r.name), trail: [r.name] }))
-    await walk(fs, limit, roots, opts.maxDirs ?? DEFAULT_MAX_DIRS, found)
-    if (found.length === 0) return { ok: true, present: false }
-    found.sort((a, b) => b.mtimeMs - a.mtimeMs || (a.exePath < b.exePath ? -1 : a.exePath > b.exePath ? 1 : 0))
-    const best = found[0]!
+    const best = await scanBest(projectPath, fs, opts)
+    if (!best) return { ok: true, present: false }
     return { ok: true, present: true, exePath: best.exePath, builtAt: new Date(best.mtimeMs).toISOString(), config: best.config }
   } catch (err) {
     return { ok: false, error: `Failed to scan builds: ${(err as Error).message}` }
@@ -176,16 +186,48 @@ function dirnameOf(path: string): string {
   return i > 0 ? path.slice(0, i) : path
 }
 
-/** Re-resolves the latest build itself (never trusts a caller-supplied path) and launches it. */
+type Verdict = { ok: true } | { ok: false; error: string }
+
+/**
+ * Last checks before spawn, all through ports: the exe must still be the file that was discovered
+ * (exists, regular file, not a link, same mtime) and its realpath must lie inside the project's realpath.
+ * The mtime comparison guards against a swap between discovery and launch; it cannot close the OS-level
+ * window between this check and the actual CreateProcess call.
+ */
+async function verifyBeforeLaunch(projectPath: string, best: Candidate, deps: { fs: FsPort; isInside: InsidePort }): Promise<Verdict> {
+  try {
+    const st = await deps.fs.lstat(best.exePath)
+    if (!st) return { ok: false, error: 'Refusing to launch: the standalone build no longer exists' }
+    if (st.isSymbolicLink) return { ok: false, error: 'Refusing to launch: the standalone build is a symbolic link or junction' }
+    if (!st.isFile) return { ok: false, error: 'Refusing to launch: the standalone build is not a regular file' }
+    if (st.mtimeMs !== best.mtimeMs) return { ok: false, error: 'Refusing to launch: the standalone build changed since it was found' }
+    const [realRoot, realExe] = await Promise.all([deps.fs.realpath(projectPath), deps.fs.realpath(best.exePath)])
+    if (!deps.isInside(realRoot, realExe)) return { ok: false, error: 'Refusing to launch: the standalone build resolves outside the project' }
+    return { ok: true }
+  } catch (err) {
+    return { ok: false, error: `Refusing to launch: cannot verify the standalone build (${(err as Error).message})` }
+  }
+}
+
+/**
+ * Re-resolves the latest build itself (never trusts a caller-supplied path), verifies it again and
+ * launches it. Never throws.
+ */
 export async function launchLatestStandalone(
   projectPath: string,
-  deps: { fs: FsPort; spawn: SpawnPort }
+  deps: { fs: FsPort; spawn: SpawnPort; isInside: InsidePort }
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-  const found = await findLatestStandalone(projectPath, deps.fs)
-  if (!found.ok) return found
-  if (!found.present) return { ok: false, error: 'No standalone build found' }
+  let best: Candidate | null
   try {
-    return await deps.spawn(found.exePath, dirnameOf(found.exePath))
+    best = await scanBest(projectPath, deps.fs, {})
+  } catch (err) {
+    return { ok: false, error: `Failed to scan builds: ${(err as Error).message}` }
+  }
+  if (!best) return { ok: false, error: 'No standalone build found' }
+  const verdict = await verifyBeforeLaunch(projectPath, best, deps)
+  if (!verdict.ok) return verdict
+  try {
+    return await deps.spawn(best.exePath, dirnameOf(best.exePath))
   } catch (err) {
     return { ok: false, error: (err as Error).message }
   }

@@ -60,6 +60,13 @@ The scan is bounded: at most 8 concurrent filesystem calls, at most 9 directory 
 
 The renderer only sends the project id; the main process re-resolves the build and spawns it detached (no shell, no arguments).
 
+Link policy and launch-time checks:
+
+- Symlinks and Windows junctions are never followed or launched. The scan does not descend into a linked directory (including a linked build root) and ignores `.exe` files that are links, so a link inside a build folder cannot point the launched program outside the project.
+- On **Launch standalone**, main re-resolves the build and, immediately before spawning, re-checks through the filesystem port that the exe (a) still exists and is a regular file, (b) is not a link, (c) has the same modification time as when it was found, and (d) has a real path inside the project's real path (same containment check as the build terminal). If any check fails nothing is started and the card shows an error. The exe path never reaches the renderer.
+- Limit: this is a check-then-use guard. A file swapped in the instant between the final check and the operating system starting the process cannot be excluded from user-space.
+- Roadmap and OpenSpec file reads (`ROADMAP.md`, `tasks.md`, ...) refuse symbolic links and non-regular files and reject files larger than 1 MB; the card then shows an error (roadmap) or no task progress (OpenSpec) instead of failing.
+
 ## Build standalone
 
 A project with a `build` block in `plugins.yaml` gets a **Build standalone** button on its card (shown as a primary button when no standalone build exists, as a secondary **Rebuild** when one does). It opens a terminal tab titled `Build <name>` that runs the build so you can watch the output; the shell stays open and ends with `=== BUILD SUCCEEDED ===` or `=== BUILD FAILED ===`.
@@ -67,7 +74,7 @@ A project with a `build` block in `plugins.yaml` gets a **Build standalone** but
 ```yaml
 build:
   tool: msbuild | cmake
-  file: Builds/VisualStudio2026/App.sln   # msbuild: the .sln; cmake: an already configured build dir (or source dir)
+  file: Builds/VisualStudio2026/App.sln   # msbuild: the .sln; cmake: an already configured build dir (`cmake --build` does not configure)
   config: Release                          # optional, default Release, letters only
   target: MyPlugin_Standalone              # optional, [A-Za-z0-9_.-]+, must not start with "-"
 ```

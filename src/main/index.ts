@@ -16,7 +16,7 @@ import { inputPayload, killPayload, openFolderPayload, projectReadPayload, resiz
 import { nodeFs } from './nodeFs'
 import { spawnDetached } from './spawnDetached'
 import { PtySessions } from './sessions'
-import { buildBuildPlan, checkBuildTarget } from './buildCommand'
+import { buildBuildPlan, checkBuildTarget, isInside } from './buildCommand'
 import { buildAgentPlan } from './terminalCommand'
 import { runPtySmoke } from './smoke'
 
@@ -120,7 +120,7 @@ function registerIpc(): void {
   handleProjectRead<SimpleResult>(
     CHANNELS.launchStandalone,
     (error) => ({ ok: false, error }),
-    (project) => launchLatestStandalone(project.path, { fs: nodeFs, spawn: spawnDetached })
+    (project) => launchLatestStandalone(project.path, { fs: nodeFs, spawn: spawnDetached, isInside })
   )
 
   ipcMain.handle(CHANNELS.terminalStart, async (e, raw): Promise<StartResult> => {
