@@ -7,11 +7,13 @@ import { promisify } from 'node:util'
 import { readGitStatus, type GitRunner } from '../core/git'
 import { readOpenspec } from '../core/openspec'
 import { readRoadmap } from '../core/roadmap'
+import { findLatestStandalone, launchLatestStandalone } from '../core/standaloneBuild'
 import { loadManifest, type Project } from '../core/manifest'
-import { CHANNELS, type OpenspecReadResult, type OverviewResult, type RoadmapReadResult, type SimpleResult, type StartResult } from '../shared/ipc'
+import { CHANNELS, toStandaloneBuildResult, type StandaloneBuildResult, type OpenspecReadResult, type OverviewResult, type RoadmapReadResult, type SimpleResult, type StartResult } from '../shared/ipc'
 import type { GitStatusResult } from '../core/git'
 import { inputPayload, killPayload, openFolderPayload, projectReadPayload, resizePayload, startPayload } from '../shared/schemas'
 import { nodeFs } from './nodeFs'
+import { spawnDetached } from './spawnDetached'
 import { PtySessions } from './sessions'
 import { buildAgentPlan } from './terminalCommand'
 import { runPtySmoke } from './smoke'
@@ -106,6 +108,18 @@ function registerIpc(): void {
     CHANNELS.gitStatus,
     (error) => ({ ok: false, code: 'git-failed', error }),
     (project) => readGitStatus(project.path, { git, pathExists: existsSync })
+  )
+
+  handleProjectRead<StandaloneBuildResult>(
+    CHANNELS.standaloneBuild,
+    (error) => ({ ok: false, error }),
+    async (project) => toStandaloneBuildResult(await findLatestStandalone(project.path, nodeFs))
+  )
+
+  handleProjectRead<SimpleResult>(
+    CHANNELS.launchStandalone,
+    (error) => ({ ok: false, error }),
+    (project) => launchLatestStandalone(project.path, { fs: nodeFs, spawn: spawnDetached })
   )
 
   ipcMain.handle(CHANNELS.terminalStart, async (e, raw): Promise<StartResult> => {

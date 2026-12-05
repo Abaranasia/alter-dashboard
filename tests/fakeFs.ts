@@ -1,7 +1,15 @@
 import type { FsPort } from '../src/core/fs'
 
+export interface FakeFsOptions {
+  failRead?: string[]
+  /** Paths whose listDir rejects (simulates EACCES). */
+  failList?: string[]
+  /** mtime (ms) per file path; files default to 0. */
+  mtimes?: Record<string, number>
+}
+
 /** In-memory FsPort. Keys are file paths using '/'; directories are derived from them. */
-export function fakeFs(files: Record<string, string>, opts: { failRead?: string[] } = {}): FsPort {
+export function fakeFs(files: Record<string, string>, opts: FakeFsOptions = {}): FsPort {
   const keys = Object.keys(files)
   const isDir = (p: string) => keys.some((k) => k.startsWith(p + '/'))
   return {
@@ -12,6 +20,7 @@ export function fakeFs(files: Record<string, string>, opts: { failRead?: string[
       return v
     },
     async listDir(p) {
+      if (opts.failList?.includes(p)) throw new Error(`EACCES: ${p}`)
       if (!isDir(p)) throw new Error(`ENOENT: ${p}`)
       const seen = new Map<string, boolean>()
       for (const k of keys) {
@@ -24,6 +33,11 @@ export function fakeFs(files: Record<string, string>, opts: { failRead?: string[
     },
     async pathExists(p) {
       return p in files || isDir(p)
+    },
+    async stat(p) {
+      if (p in files) return { mtimeMs: opts.mtimes?.[p] ?? 0, isDirectory: false }
+      if (isDir(p)) return { mtimeMs: 0, isDirectory: true }
+      return null
     }
   }
 }

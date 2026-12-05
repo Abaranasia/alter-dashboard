@@ -10,5 +10,10 @@ export const nodeFs: FsPort = {
     stat(path).then(
       () => true,
       () => false
+    ),
+  stat: (path) =>
+    stat(path).then(
+      (s) => ({ mtimeMs: s.mtimeMs, isDirectory: s.isDirectory() }),
+      () => null
     )
 }

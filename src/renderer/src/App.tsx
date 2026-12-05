@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { OverviewResult } from '../../shared/ipc'
+import { createGeneration } from '../../shared/generation'
 import { cardRefreshToken, replaceProjectGit } from '../../shared/overview'
 import { ProjectCard } from './components/ProjectCard'
 import { TerminalView } from './components/TerminalView'
@@ -15,15 +16,21 @@ export function App() {
   const [cardTokens, setCardTokens] = useState<Record<string, number>>({})
   const [refreshing, setRefreshing] = useState<ReadonlySet<string>>(new Set())
   const [notice, setNotice] = useState<string | null>(null)
+  const [cardErrors, setCardErrors] = useState<Record<string, string>>({})
+  const globalGen = useRef(createGeneration())
+  const cardGens = useRef(new Map<string, ReturnType<typeof createGeneration>>())
   const sessions = useSyncExternalStore(terminalStore.subscribe, terminalStore.getSnapshot)
 
   const refresh = useCallback(async () => {
+    const gen = globalGen.current.next()
     setLoading(true)
+    setCardErrors({})
     setGlobalToken((t) => t + 1)
     try {
-      setOverview(await window.alter.getOverview())
+      const result = await window.alter.getOverview()
+      if (globalGen.current.isCurrent(gen)) setOverview(result)
     } finally {
-      setLoading(false)
+      if (globalGen.current.isCurrent(gen)) setLoading(false)
     }
   }, [])
 
@@ -35,11 +42,22 @@ export function App() {
 
   /** Re-read one project only: its git status here, its openspec/roadmap via the card's token. */
   const refreshProject = useCallback(async (projectId: string) => {
+    const cardGen = cardGens.current.get(projectId) ?? createGeneration()
+    cardGens.current.set(projectId, cardGen)
+    const mine = cardGen.next()
+    const globalAtStart = globalGen.current.peek()
+    const current = (): boolean => cardGen.isCurrent(mine) && globalGen.current.isCurrent(globalAtStart)
     setRefreshing((s) => new Set(s).add(projectId))
+    setCardErrors(({ [projectId]: _drop, ...rest }) => rest)
     setCardTokens((t) => ({ ...t, [projectId]: (t[projectId] ?? 0) + 1 }))
     try {
       const git = await window.alter.getGitStatus(projectId)
-      setOverview((o) => replaceProjectGit(o, projectId, git))
+      // A newer refresh (global, or of this same card) supersedes this response.
+      if (current()) setOverview((o) => replaceProjectGit(o, projectId, git))
+    } catch (e) {
+      if (current()) {
+        setCardErrors((c) => ({ ...c, [projectId]: e instanceof Error ? e.message : 'Refresh failed' }))
+      }
     } finally {
       setRefreshing((s) => {
         const next = new Set(s)
@@ -114,6 +132,7 @@ export function App() {
                   item={item}
                   refreshToken={cardRefreshToken(globalToken, cardTokens, item.project.id)}
                   refreshing={refreshing.has(item.project.id)}
+                  refreshError={cardErrors[item.project.id] ?? null}
                   onRefresh={(id) => void refreshProject(id)}
                   onWork={(id) => void work(id)}
                   onOpenFolder={(id) => void openFolder(id)}

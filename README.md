@@ -12,7 +12,7 @@ npm install            # node-pty ships Windows prebuilds; no compiler needed
 npm run dev            # start the app with HMR
 npm run build          # production build into ./out
 npm run typecheck
-npm test               # vitest (core + terminal command builder)
+npm test               # vitest (core readers, terminal command builder, build discovery)
 npm run smoke:pty      # headless proof that node-pty loads under Electron's ABI
 ```
 
@@ -47,3 +47,12 @@ Two read-only readers in `src/core` feed the project cards. They take an injecte
 - `readRoadmap(projectPath)`: reads `ROADMAP.md` checklists (overall and per-section done/total).
 
 IPC channels `projects:openspec` and `projects:roadmap` (preload: `getOpenspec(projectId)`, `getRoadmap(projectId)`). The renderer sends only `{ projectId }`; main validates it with zod, checks the sender and resolves the path from the manifest.
+
+## Standalone builds
+
+Each card shows the date of the project's latest standalone build and a **Launch standalone** button. "Latest" is the `.exe` with the newest modification time across all configs and layouts; installers and helpers (`unins*`, `setup*`, `crash*`, ...) and non-exe files are ignored. Supported layouts (searched under `Builds/`, `build*/`, `cmake-build*/` and `out/` of the project):
+
+- Projucer / Visual Studio: `Builds/VisualStudio*/x64/<Config>/Standalone Plugin/*.exe`
+- CMake (`juce_add_plugin`): `<build dir>/**/<Name>_artefacts/<Config>/Standalone/*.exe` (any config, any build-dir name such as `build`, `build-plugin-release`)
+
+The renderer only sends the project id; the main process re-resolves the build and spawns it detached (no shell, no arguments).

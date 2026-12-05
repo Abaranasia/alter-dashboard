@@ -1,5 +1,6 @@
 import type { ProjectOverview } from '../../../shared/ipc'
 import { ProjectProgress } from './ProjectProgress'
+import { StandaloneBuild } from './StandaloneBuild'
 
 function formatDate(iso: string): string {
   const d = new Date(iso)
@@ -11,6 +12,8 @@ export function ProjectCard(props: {
   /** Bumped by the parent whenever this card's progress data should be re-read. */
   refreshToken: number
   refreshing: boolean
+  /** Last per-card refresh failure, if any. */
+  refreshError?: string | null
   onRefresh: (projectId: string) => void
   onWork: (projectId: string) => void
   onOpenFolder: (projectId: string) => void
@@ -93,6 +96,12 @@ export function ProjectCard(props: {
         </section>
       )}
 
+      {props.refreshError && (
+        <p className="error" role="alert">
+          {props.refreshError}
+        </p>
+      )}
+
       <ProjectProgress projectId={project.id} refreshToken={props.refreshToken} />
 
       <footer className="actions">
@@ -101,6 +110,8 @@ export function ProjectCard(props: {
         </button>
         <button onClick={() => props.onOpenFolder(project.id)}>Open folder</button>
       </footer>
+
+      <StandaloneBuild projectId={project.id} projectName={project.name} refreshToken={props.refreshToken} />
     </article>
   )
 }
