@@ -9,6 +9,8 @@ export function StandaloneBuild(props: {
   refreshToken: number
   /** True when plugins.yaml defines a build block; the command itself never reaches the renderer. */
   canBuild: boolean
+  /** True while this project's build terminal is alive (until it exits or its tab is closed). */
+  building: boolean
   onBuild: (projectId: string) => Promise<SimpleResult>
 }) {
   const [build, setBuild] = useState<StandaloneBuildResult | null>(null)
@@ -89,13 +91,21 @@ export function StandaloneBuild(props: {
           <button
             type="button"
             className={build !== null && !present ? 'primary' : undefined}
-            disabled={starting}
-            aria-busy={starting}
-            title={`Run the ${props.projectName} build in a terminal tab`}
-            aria-label={`${present ? 'Rebuild' : 'Build'} ${props.projectName} standalone`}
+            disabled={starting || props.building}
+            aria-busy={starting || props.building}
+            title={
+              props.building
+                ? `A ${props.projectName} build is running; close its terminal tab to build again`
+                : `Run the ${props.projectName} build in a terminal tab`
+            }
+            aria-label={
+              props.building
+                ? `Building ${props.projectName} standalone`
+                : `${present ? 'Rebuild' : 'Build'} ${props.projectName} standalone`
+            }
             onClick={() => void startBuild()}
           >
-            {starting ? 'Starting...' : present ? 'Rebuild' : 'Build standalone'}
+            {props.building ? 'Building...' : starting ? 'Starting...' : present ? 'Rebuild' : 'Build standalone'}
           </button>
         )}
         <button

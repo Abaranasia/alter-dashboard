@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import { CHANNELS, type AlterApi, type TerminalDataEvent, type TerminalExitEvent } from '../shared/ipc'
+import { CHANNELS, type AlterApi, type BuildFinishedEvent, type TerminalDataEvent, type TerminalExitEvent } from '../shared/ipc'
 
 function subscribe<T>(channel: string, cb: (e: T) => void): () => void {
   const listener = (_: unknown, payload: T): void => cb(payload)
@@ -21,7 +21,8 @@ const api: AlterApi = {
   resize: (sessionId, cols, rows) => ipcRenderer.send(CHANNELS.terminalResize, { sessionId, cols, rows }),
   kill: (sessionId) => ipcRenderer.send(CHANNELS.terminalKill, { sessionId }),
   onTerminalData: (cb) => subscribe<TerminalDataEvent>(CHANNELS.terminalData, cb),
-  onTerminalExit: (cb) => subscribe<TerminalExitEvent>(CHANNELS.terminalExit, cb)
+  onTerminalExit: (cb) => subscribe<TerminalExitEvent>(CHANNELS.terminalExit, cb),
+  onBuildFinished: (cb) => subscribe<BuildFinishedEvent>(CHANNELS.buildFinished, cb)
 }
 
 contextBridge.exposeInMainWorld('alter', api)

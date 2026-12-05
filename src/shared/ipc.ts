@@ -19,7 +19,8 @@ export const CHANNELS = {
   terminalResize: 'terminal:resize',
   terminalKill: 'terminal:kill',
   terminalData: 'terminal:data',
-  terminalExit: 'terminal:exit'
+  terminalExit: 'terminal:exit',
+  buildFinished: 'build:finished'
 } as const
 
 /** Manifest project as the renderer sees it: no build block (commands never leave main). */
@@ -60,6 +61,11 @@ export interface TerminalExitEvent {
   sessionId: string
   exitCode: number
 }
+/** Sent once when a build terminal prints its final marker line. No paths or output text. */
+export interface BuildFinishedEvent {
+  sessionId: string
+  ok: boolean
+}
 
 /** The API exposed on `window.alter` by the preload script. */
 export interface AlterApi {
@@ -78,4 +84,5 @@ export interface AlterApi {
   kill(sessionId: string): void
   onTerminalData(cb: (e: TerminalDataEvent) => void): () => void
   onTerminalExit(cb: (e: TerminalExitEvent) => void): () => void
+  onBuildFinished(cb: (e: BuildFinishedEvent) => void): () => void
 }

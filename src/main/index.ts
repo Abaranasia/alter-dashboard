@@ -16,6 +16,8 @@ import { inputPayload, killPayload, openFolderPayload, projectReadPayload, resiz
 import { nodeFs } from './nodeFs'
 import { spawnDetached } from './spawnDetached'
 import { PtySessions } from './sessions'
+import { BuildTracker } from './buildTracker'
+import { BuildCompletionDetector } from './buildCompletion'
 import { buildBuildPlan, checkBuildTarget, isInside } from './buildCommand'
 import { buildAgentPlan } from './terminalCommand'
 import { runPtySmoke } from './smoke'
@@ -41,9 +43,25 @@ async function findProject(id: string): Promise<Project | null> {
 }
 
 let mainWindow: BrowserWindow | null = null
+const builds = new BuildTracker()
+/** One detector per live build session; removed on completion, exit or kill. */
+const buildDetectors = new Map<string, BuildCompletionDetector>()
 const sessions = new PtySessions({
-  data: (sessionId, data) => mainWindow?.webContents.send(CHANNELS.terminalData, { sessionId, data }),
-  exit: (sessionId, exitCode) => mainWindow?.webContents.send(CHANNELS.terminalExit, { sessionId, exitCode })
+  data: (sessionId, data) => {
+    mainWindow?.webContents.send(CHANNELS.terminalData, { sessionId, data })
+    const done = buildDetectors.get(sessionId)?.feed(data)
+    if (done) {
+      // Build finished: free the slot, keep the pty open so the user can read the output.
+      buildDetectors.delete(sessionId)
+      builds.release(sessionId)
+      mainWindow?.webContents.send(CHANNELS.buildFinished, { sessionId, ok: done.ok })
+    }
+  },
+  exit: (sessionId, exitCode) => {
+    buildDetectors.delete(sessionId)
+    builds.release(sessionId)
+    mainWindow?.webContents.send(CHANNELS.terminalExit, { sessionId, exitCode })
+  }
 })
 
 /** Only accept IPC from our own window's top frame. */
@@ -155,8 +173,13 @@ function registerIpc(): void {
     if (!target.ok) return target
     try {
       const plan = buildBuildPlan(project.build, process.env)
-      const sessionId = sessions.start(plan, project.path)
-      return { ok: true, sessionId, projectId: project.id, title: `Build ${project.name}` }
+      const started = await builds.tryStart(project.id, () => {
+        const id = sessions.start(plan, project.path)
+        buildDetectors.set(id, new BuildCompletionDetector())
+        return id
+      })
+      if (!started.ok) return { ok: false, error: `A build is already running for ${project.name}.` }
+      return { ok: true, sessionId: started.sessionId, projectId: project.id, title: `Build ${project.name}` }
     } catch (err) {
       return { ok: false, error: `Failed to start build: ${(err as Error).message}` }
     }
@@ -172,7 +195,11 @@ function registerIpc(): void {
   })
   ipcMain.on(CHANNELS.terminalKill, (e, raw) => {
     const p = killPayload.safeParse(raw)
-    if (trusted(e) && p.success) sessions.kill(p.data.sessionId)
+    if (!trusted(e) || !p.success) return
+    // Free the build slot now so a new click works right after the tab is closed; pty exit is async.
+    buildDetectors.delete(p.data.sessionId)
+    builds.release(p.data.sessionId)
+    sessions.kill(p.data.sessionId)
   })
 }
 
@@ -217,9 +244,13 @@ if (process.env['ALTER_PTY_SMOKE'] === '1') {
       if (BrowserWindow.getAllWindows().length === 0) createWindow()
     })
   })
-  app.on('before-quit', () => sessions.killAll())
+  app.on('before-quit', () => {
+    sessions.killAll()
+    builds.clear()
+  })
   app.on('window-all-closed', () => {
     sessions.killAll()
+    builds.clear()
     app.quit()
   })
 }

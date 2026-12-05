@@ -4,7 +4,7 @@ import { createGeneration } from '../../shared/generation'
 import { cardRefreshToken, replaceProjectGit } from '../../shared/overview'
 import { ProjectCard } from './components/ProjectCard'
 import { TerminalView } from './components/TerminalView'
-import { terminalStore } from './terminalStore'
+import { buildingProjectIds, terminalStore } from './terminalStore'
 
 const OVERVIEW = 'overview'
 
@@ -20,6 +20,7 @@ export function App() {
   const globalGen = useRef(createGeneration())
   const cardGens = useRef(new Map<string, ReturnType<typeof createGeneration>>())
   const sessions = useSyncExternalStore(terminalStore.subscribe, terminalStore.getSnapshot)
+  const building = buildingProjectIds(sessions)
 
   const refresh = useCallback(async () => {
     const gen = globalGen.current.next()
@@ -74,7 +75,7 @@ export function App() {
       setNotice(r.error)
       return
     }
-    terminalStore.add({ id: r.sessionId, projectId: r.projectId, title: r.title })
+    terminalStore.add({ id: r.sessionId, projectId: r.projectId, title: r.title, kind: 'agent' })
     setTab(r.sessionId)
   }
 
@@ -82,7 +83,7 @@ export function App() {
   const build = async (projectId: string): Promise<SimpleResult> => {
     const r = await window.alter.startBuild(projectId)
     if (!r.ok) return r
-    terminalStore.add({ id: r.sessionId, projectId: r.projectId, title: r.title })
+    terminalStore.add({ id: r.sessionId, projectId: r.projectId, title: r.title, kind: 'build' })
     setTab(r.sessionId)
     return { ok: true }
   }
@@ -144,6 +145,7 @@ export function App() {
                   refreshError={cardErrors[item.project.id] ?? null}
                   onRefresh={(id) => void refreshProject(id)}
                   onWork={(id) => void work(id)}
+                  building={building.has(item.project.id)}
                   onBuild={build}
                   onOpenFolder={(id) => void openFolder(id)}
                 />

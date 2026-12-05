@@ -17,6 +17,8 @@ export function ProjectCard(props: {
   onRefresh: (projectId: string) => void
   onWork: (projectId: string) => void
   onOpenFolder: (projectId: string) => void
+  /** True while this project's build terminal is alive. */
+  building: boolean
   onBuild: (projectId: string) => Promise<SimpleResult>
 }) {
   const { project, git, canBuild } = props.item
@@ -117,6 +119,7 @@ export function ProjectCard(props: {
         projectName={project.name}
         refreshToken={props.refreshToken}
         canBuild={canBuild}
+        building={props.building}
         onBuild={props.onBuild}
       />
     </article>

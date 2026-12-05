@@ -4,10 +4,19 @@ export interface Session {
   id: string
   projectId: string
   title: string
+  /** 'build' sessions run the manifest build and block further builds for the project. */
+  kind: 'agent' | 'build'
   exited: boolean
   exitCode?: number
+  /** Set when a build terminal printed its final marker; the terminal itself stays open. */
+  buildDone?: { ok: boolean }
   /** Output received so far; replayed when the xterm view mounts. */
   chunks: string[]
+}
+
+/** Projects with a build still running (terminal open, not exited, final marker not yet seen). */
+export function buildingProjectIds(sessions: readonly Session[]): ReadonlySet<string> {
+  return new Set(sessions.filter((s) => s.kind === 'build' && !s.exited && !s.buildDone).map((s) => s.projectId))
 }
 
 type Listener = () => void
@@ -34,9 +43,17 @@ class TerminalStore {
         this.emit()
       }
     })
+    const offFinished = api.onBuildFinished(({ sessionId, ok }) => {
+      const s = this.sessions.find((x) => x.id === sessionId)
+      if (s && s.kind === 'build') {
+        s.buildDone = { ok }
+        this.emit()
+      }
+    })
     return () => {
       offData()
       offExit()
+      offFinished()
     }
   }
 
