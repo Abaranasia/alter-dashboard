@@ -13,7 +13,7 @@ export type SpawnPort = (exePath: string, cwd: string) => Promise<{ ok: true; pi
 
 /**
  * Deepest supported layout is Projucer/VS: <root>/VisualStudio20xx/x64/<Config>/Standalone Plugin
- * (listing <Config> is depth 4) and nested CMake: <root>/<sub...>/<Name>_artefacts/<Config>/Standalone
+ * (listing <Config> is depth 4; Projucer GUI apps use .../<Config>/App at the same position) and nested CMake: <root>/<sub...>/<Name>_artefacts/<Config>/Standalone
  * (e.g. build/Source/plugin/X_artefacts/Release, depth 5). 9 leaves generous slack for monorepo-style nesting.
  */
 const MAX_DEPTH = 9
@@ -122,6 +122,7 @@ const byName = (a: { name: string }, b: { name: string }): number => (a.name < b
 /**
  * Breadth-first walk of the build roots looking for standalone output folders:
  *  - jucer/VS:  .../<Config>/Standalone Plugin/
+ *  - jucer/VS GUI app: <buildRoot>/VisualStudio20xx/<arch>/<Config>/App/
  *  - cmake:     .../<name>_artefacts/<Config>/Standalone/
  * Levels and siblings are processed in sorted order, so which directories fit in the budget never
  * depends on I/O completion order.
@@ -138,9 +139,11 @@ async function walk(fs: FsPort, limit: Limit, roots: Level[], maxDirs: number, o
     batch.forEach((l, i) => {
       const config = l.trail[l.trail.length - 1]!
       const underArtefacts = l.trail.length >= 2 && l.trail[l.trail.length - 2]!.endsWith('_artefacts')
+      // Projucer GUI app: exactly <buildRoot>/VisualStudio*/<arch>/<Config>/App (the config folder is depth 4).
+      const underProjucerConfig = l.trail.length === 4 && /^VisualStudio/i.test(l.trail[1]!)
       for (const e of listings[i]!.filter((x) => x.isDirectory && !x.isSymbolicLink && !SKIP_DIR.test(x.name)).sort(byName)) {
         const child = joinPath(l.dir, e.name)
-        if (e.name === 'Standalone Plugin' || (e.name === 'Standalone' && underArtefacts)) {
+        if (e.name === 'Standalone Plugin' || (e.name === 'Standalone' && underArtefacts) || (e.name === 'App' && underProjucerConfig)) {
           exeScans.push(collectExes(fs, limit, child, config, out))
         } else {
           next.push({ dir: child, trail: [...l.trail, e.name] })

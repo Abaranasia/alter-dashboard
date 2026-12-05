@@ -259,6 +259,92 @@ describe('findLatestStandalone link policy', () => {
   })
 })
 
+describe('Projucer GUI app layout (Builds/VisualStudio*/<arch>/<Config>/App)', () => {
+  const APP = (cfg: string, file = 'Berlin.exe', vs = 'VisualStudio2026') => `${P}/Builds/${vs}/x64/${cfg}/App/${file}`
+
+  it('finds the exe in App with the config name', async () => {
+    const f = APP('Debug')
+    const r = await findLatestStandalone(P, fakeFs({ [f]: 'x' }, { mtimes: { [f]: Date.UTC(2026, 10, 18, 9, 0) } }))
+    expect(r).toEqual({ ok: true, present: true, exePath: f, builtAt: '2026-11-18T09:00:00.000Z', config: 'Debug' })
+  })
+
+  it('newest wins across Debug and Release App folders', async () => {
+    const dbg = APP('Debug')
+    const rel = APP('Release')
+    const r = await findLatestStandalone(P, fakeFs({ [dbg]: 'x', [rel]: 'x' }, { mtimes: { [dbg]: 300, [rel]: 100 } }))
+    expect(r).toMatchObject({ present: true, exePath: dbg, config: 'Debug' })
+  })
+
+  it('coexists with the Standalone Plugin layout (newest overall wins)', async () => {
+    const app = APP('Debug')
+    const plug = VS('Release')
+    expect(await findLatestStandalone(P, fakeFs({ [app]: 'x', [plug]: 'x' }, { mtimes: { [app]: 300, [plug]: 100 } }))).toMatchObject({ exePath: app })
+    expect(await findLatestStandalone(P, fakeFs({ [app]: 'x', [plug]: 'x' }, { mtimes: { [app]: 100, [plug]: 300 } }))).toMatchObject({ exePath: plug })
+  })
+
+  it('ignores build junk and helpers in App', async () => {
+    const files = Object.fromEntries(['Berlin.obj', 'Berlin.pdb', 'Berlin.ilk', 'Berlin.recipe', 'Berlin.log', 'unins000.exe'].map((n) => [APP('Debug', n), 'x']))
+    expect(await findLatestStandalone(P, fakeFs(files, { mtimes: { [APP('Debug', 'Berlin.pdb')]: 999 } }))).toEqual({ ok: true, present: false })
+  })
+
+  it('newest exe wins regardless of name (manual copy next to the real exe)', async () => {
+    const real = APP('Debug', 'Berlin.exe')
+    const copy = APP('Debug', 'Berlin - copia.exe')
+    expect((await findLatestStandalone(P, fakeFs({ [real]: 'x', [copy]: 'x' }, { mtimes: { [real]: 200, [copy]: 100 } })))).toMatchObject({ exePath: real })
+    expect((await findLatestStandalone(P, fakeFs({ [real]: 'x', [copy]: 'x' }, { mtimes: { [real]: 100, [copy]: 200 } })))).toMatchObject({ exePath: copy })
+  })
+
+  it('does not descend into a linked App folder', async () => {
+    const fs = fakeFs({ [APP('Debug')]: 'x' }, { links: { [`${P}/Builds/VisualStudio2026/x64/Debug/App`]: 'C:/outside' } })
+    expect(await findLatestStandalone(P, fs)).toEqual({ ok: true, present: false })
+  })
+
+  it('ignores a symlinked exe in App even when newest', async () => {
+    const link = APP('Debug', 'Evil.exe')
+    const real = APP('Debug', 'Berlin.exe')
+    const fs = fakeFs({ [link]: 'x', [real]: 'x' }, { links: { [link]: 'C:/outside/evil.exe' }, mtimes: { [link]: 999, [real]: 1 } })
+    expect(await findLatestStandalone(P, fs)).toMatchObject({ exePath: real })
+  })
+
+  it.each([
+    ['a cmake-style tree', `${P}/build/App/Release/App/Berlin.exe`],
+    ['a non-VisualStudio folder at the same depth', `${P}/Builds/Other/x64/Debug/App/Berlin.exe`],
+    ['directly under the VisualStudio folder', `${P}/Builds/VisualStudio2026/App/Berlin.exe`],
+    ['directly under the arch folder', `${P}/Builds/VisualStudio2026/x64/App/Berlin.exe`],
+    ['one level too deep', `${P}/Builds/VisualStudio2026/x64/Debug/sub/App/Berlin.exe`],
+    ['inside node_modules', `${P}/Builds/node_modules/foo/App/Berlin.exe`],
+    ['outside any build root', `${P}/src/VisualStudio2026/x64/Debug/App/Berlin.exe`],
+    ['a root-level App', `${P}/App/Berlin.exe`],
+    ['a build root App', `${P}/Builds/App/Berlin.exe`]
+  ])('ignores App %s', async (_name, file) => {
+    expect(await findLatestStandalone(P, fakeFs({ [file]: 'x' }))).toEqual({ ok: true, present: false })
+  })
+
+  it('respects the directory budget (needs build root, VS, arch and config listings)', async () => {
+    const files = { [APP('Debug')]: 'x' }
+    expect(await findLatestStandalone(P, fakeFs(files), { maxDirs: 3 })).toEqual({ ok: true, present: false })
+    expect(await findLatestStandalone(P, fakeFs(files), { maxDirs: 4 })).toMatchObject({ present: true, exePath: APP('Debug') })
+  })
+
+  it('launch re-resolves and verifies the App exe, spawning with App as cwd', async () => {
+    const f = APP('Debug')
+    const spawn = vi.fn<SpawnPort>(async () => ({ ok: true }))
+    expect(await launchLatestStandalone(P, { fs: fakeFs({ [f]: 'x' }), spawn, isInside: inside })).toEqual({ ok: true })
+    expect(spawn).toHaveBeenCalledWith(f, `${P}/Builds/VisualStudio2026/x64/Debug/App`)
+  })
+
+  it('launch refuses when the App exe changed since discovery', async () => {
+    const f = APP('Debug')
+    const base = fakeFs({ [f]: 'x' }, { mtimes: { [f]: 5 } })
+    let calls = 0
+    const fs = { ...base, lstat: async (p: string) => { const st = await base.lstat(p); return st && p === f && ++calls > 1 ? { ...st, mtimeMs: 6 } : st } }
+    const spawn = vi.fn<SpawnPort>()
+    const r = await launchLatestStandalone(P, { fs, spawn, isInside: inside })
+    expect(r).toMatchObject({ ok: false })
+    expect(spawn).not.toHaveBeenCalled()
+  })
+})
+
 describe('launchLatestStandalone', () => {
   it('does not spawn when no build exists', async () => {
     const spawn = vi.fn<SpawnPort>()
