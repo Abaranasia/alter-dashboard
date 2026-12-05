@@ -37,6 +37,7 @@ Core reaches git through an injected `GitRunner` port; the real adapter uses `ch
 - The renderer never supplies a cwd or command. `terminal:start` takes `{projectId, task?}`; main resolves the path from the manifest.
 - The shell command is a fixed PowerShell script (`-EncodedCommand`); the optional task reaches `claude` through an environment variable, never concatenated into a command line.
 - IPC payloads are validated with zod in main, senders are checked, the window is sandboxed, navigation/popups are blocked, and a strict CSP is set.
+- `terminal:startBuild` takes only `{projectId}` (strict). The command comes exclusively from the project's `build` block in `plugins.yaml`; see [Build standalone](#build-standalone).
 - All pty sessions are killed on app quit.
 
 ## Progress readers
@@ -58,3 +59,26 @@ Each card shows the date of the project's latest standalone build and a **Launch
 The scan is bounded: at most 8 concurrent filesystem calls, at most 9 directory levels, and at most 2000 directories per scan. If the budget runs out, the best build found so far is shown (or none), never an error.
 
 The renderer only sends the project id; the main process re-resolves the build and spawns it detached (no shell, no arguments).
+
+## Build standalone
+
+A project with a `build` block in `plugins.yaml` gets a **Build standalone** button on its card (shown as a primary button when no standalone build exists, as a secondary **Rebuild** when one does). It opens a terminal tab titled `Build <name>` that runs the build so you can watch the output; the shell stays open and ends with `=== BUILD SUCCEEDED ===` or `=== BUILD FAILED ===`.
+
+```yaml
+build:
+  tool: msbuild | cmake
+  file: Builds/VisualStudio2026/App.sln   # msbuild: the .sln; cmake: an already configured build dir (or source dir)
+  config: Release                          # optional, default Release, letters only
+  target: MyPlugin_Standalone              # optional, [A-Za-z0-9_.-]+, must not start with "-"
+```
+
+- msbuild: finds `MSBuild.exe` through `vswhere` (falls back to `msbuild` on PATH) and runs `msbuild <sln> /m /p:Configuration=<config> /p:Platform=x64 [/t:<target>]`.
+- cmake: runs `cmake --build <dir> --config <config> [--target <target>]` (`cmake` on PATH, falling back to `C:\Program Files\CMake\bin`).
+
+Security model:
+
+- Manifest only: the renderer sends just `{projectId}`; it never supplies a path, tool or argument, and the `build` block is not sent to it (only a `canBuild` boolean).
+- The PowerShell script is a fixed constant per tool (`-EncodedCommand`). `file`, `config` and `target` reach it only through the environment variables `ALTER_BUILD_FILE`, `ALTER_BUILD_CONFIG` and `ALTER_BUILD_TARGET`, and are never concatenated into script text.
+- `file` must be relative: absolute paths, drive letters, UNC paths, `..` segments and empty values are rejected at manifest load. Before launching, main checks that the file exists and still lies inside the project root after resolving symlinks/junctions. The working directory is the project root.
+
+Limitation: the "Latest build" date is read when the card loads, so it does not update by itself when the build finishes. Click the card's refresh button afterwards to re-read it.

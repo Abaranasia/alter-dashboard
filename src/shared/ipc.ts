@@ -13,6 +13,7 @@ export const CHANNELS = {
   gitStatus: 'projects:gitStatus',
   standaloneBuild: 'projects:standaloneBuild',
   launchStandalone: 'projects:launchStandalone',
+  terminalStartBuild: 'terminal:startBuild',
   terminalStart: 'terminal:start',
   terminalInput: 'terminal:input',
   terminalResize: 'terminal:resize',
@@ -21,9 +22,13 @@ export const CHANNELS = {
   terminalExit: 'terminal:exit'
 } as const
 
+/** Manifest project as the renderer sees it: no build block (commands never leave main). */
+export type PublicProject = Omit<Project, 'build'>
 export interface ProjectOverview {
-  project: Project
+  project: PublicProject
   git: GitStatusResult
+  /** True when plugins.yaml defines a `build` block for this project. */
+  canBuild: boolean
 }
 export type OverviewResult =
   | { ok: true; projects: ProjectOverview[] }
@@ -66,6 +71,8 @@ export interface AlterApi {
   getStandaloneBuild(projectId: string): Promise<StandaloneBuildResult>
   launchStandalone(projectId: string): Promise<SimpleResult>
   startTerminal(projectId: string, task?: string): Promise<StartResult>
+  /** Runs the manifest-defined build in a new terminal session; only the id is sent. */
+  startBuild(projectId: string): Promise<StartResult>
   sendInput(sessionId: string, data: string): void
   resize(sessionId: string, cols: number, rows: number): void
   kill(sessionId: string): void

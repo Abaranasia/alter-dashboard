@@ -1,6 +1,10 @@
 # Alter-Dashboard project manifest. Paths must be absolute.
 # stage: idea | alpha | beta | released
 # buildSystem: jucer | cmake | both
+# build (optional): runs in a terminal tab from the card's "Build standalone" button.
+#   tool: msbuild | cmake
+#   file: path RELATIVE to the project root (msbuild: the .sln; cmake: an already configured build dir)
+#   config: letters only, default Release;  target: optional ([A-Za-z0-9_.-]+)
 projects:
   - id: berlin
     name: Berlin
@@ -8,21 +12,35 @@ projects:
     stage: alpha
     formats: [VST3, Standalone]
     buildSystem: jucer
+    build:
+      tool: msbuild
+      file: Builds/VisualStudio2026/Berlin.sln
   - id: ethernauta
     name: Ethernauta
     path: H:\Proyectos\Juce\Plugins\Ethernauta
     stage: alpha
     formats: [VST3, Standalone]
     buildSystem: cmake
+    build:
+      tool: cmake
+      file: build-plugin-release
+      target: EthernautaPlugin_Standalone
   - id: grains
     name: Grains
     path: H:\Proyectos\Juce\Plugins\Grains
     stage: alpha
     formats: [VST3, Standalone]
     buildSystem: both
+    build:
+      tool: cmake
+      file: build-plugin
+      target: GrainsPlugin_Standalone
   - id: millenia
     name: Millenia
     path: H:\Proyectos\Juce\Plugins\Millenia
     stage: alpha
     formats: [VST3, Standalone]
     buildSystem: jucer
+    build:
+      tool: msbuild
+      file: Builds/VisualStudio2026/Millenia.sln

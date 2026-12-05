@@ -1,13 +1,22 @@
 import { useEffect, useState } from 'react'
-import type { StandaloneBuildResult } from '../../../shared/ipc'
+import type { SimpleResult, StandaloneBuildResult } from '../../../shared/ipc'
 import { describeBuildAge } from '../../../shared/buildAge'
 
-/** Latest standalone build date plus a launch button. The renderer only ever sends the project id. */
-export function StandaloneBuild(props: { projectId: string; projectName: string; refreshToken: number }) {
+/** Latest standalone build date plus launch and build buttons. The renderer only ever sends the project id. */
+export function StandaloneBuild(props: {
+  projectId: string
+  projectName: string
+  refreshToken: number
+  /** True when plugins.yaml defines a build block; the command itself never reaches the renderer. */
+  canBuild: boolean
+  onBuild: (projectId: string) => Promise<SimpleResult>
+}) {
   const [build, setBuild] = useState<StandaloneBuildResult | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
   const [launching, setLaunching] = useState(false)
   const [launchError, setLaunchError] = useState<string | null>(null)
+  const [starting, setStarting] = useState(false)
+  const [buildError, setBuildError] = useState<string | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -28,6 +37,7 @@ export function StandaloneBuild(props: { projectId: string; projectName: string;
   const launch = async (): Promise<void> => {
     setLaunching(true)
     setLaunchError(null)
+    setBuildError(null)
     try {
       const r = await window.alter.launchStandalone(props.projectId)
       if (!r.ok) setLaunchError(r.error)
@@ -35,6 +45,20 @@ export function StandaloneBuild(props: { projectId: string; projectName: string;
       setLaunchError(e instanceof Error ? e.message : 'Failed to launch')
     } finally {
       setLaunching(false)
+    }
+  }
+
+  const startBuild = async (): Promise<void> => {
+    setStarting(true)
+    setBuildError(null)
+    setLaunchError(null)
+    try {
+      const r = await props.onBuild(props.projectId)
+      if (!r.ok) setBuildError(r.error)
+    } catch (e) {
+      setBuildError(e instanceof Error ? e.message : 'Failed to start build')
+    } finally {
+      setStarting(false)
     }
   }
 
@@ -60,19 +84,34 @@ export function StandaloneBuild(props: { projectId: string; projectName: string;
         <span className="muted">Latest build:</span>{' '}
         <span title={title}>{label}</span>
       </div>
-      <button
-        type="button"
-        disabled={!present || launching}
-        aria-busy={launching}
-        title={present ? `Launch the latest ${props.projectName} standalone` : 'No standalone build found'}
-        aria-label={`Launch ${props.projectName} standalone`}
-        onClick={() => void launch()}
-      >
-        {launching ? 'Launching...' : 'Launch standalone'}
-      </button>
-      {(error ?? launchError) && (
+      <div className="standalone-actions">
+        {props.canBuild && (
+          <button
+            type="button"
+            className={build !== null && !present ? 'primary' : undefined}
+            disabled={starting}
+            aria-busy={starting}
+            title={`Run the ${props.projectName} build in a terminal tab`}
+            aria-label={`${present ? 'Rebuild' : 'Build'} ${props.projectName} standalone`}
+            onClick={() => void startBuild()}
+          >
+            {starting ? 'Starting...' : present ? 'Rebuild' : 'Build standalone'}
+          </button>
+        )}
+        <button
+          type="button"
+          disabled={!present || launching}
+          aria-busy={launching}
+          title={present ? `Launch the latest ${props.projectName} standalone` : 'No standalone build found'}
+          aria-label={`Launch ${props.projectName} standalone`}
+          onClick={() => void launch()}
+        >
+          {launching ? 'Launching...' : 'Launch standalone'}
+        </button>
+      </div>
+      {(error ?? launchError ?? buildError) && (
         <p className="error standalone-error" role="alert">
-          {error ?? launchError}
+          {error ?? launchError ?? buildError}
         </p>
       )}
     </section>

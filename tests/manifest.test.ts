@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { readFileSync } from 'node:fs'
 import { loadManifest, parseManifest } from '../src/core/manifest'
 
 const valid = `
@@ -87,5 +88,76 @@ describe('loadManifest', () => {
     })
     expect(r.ok).toBe(false)
     if (!r.ok) expect(r.error).toContain('ENOENT')
+  })
+})
+
+describe('build block', () => {
+  const withBuild = (block: string): string =>
+    valid.replace('    buildSystem: jucer\n', `    buildSystem: jucer\n    build:\n${block}\n`)
+  const buildOf = (block: string) => {
+    const r = parseManifest(withBuild(block))
+    return r.ok ? r.manifest.projects[0]!.build : r
+  }
+
+  it('keeps manifests without a build block valid', () => {
+    const r = parseManifest(valid)
+    expect(r.ok).toBe(true)
+    if (r.ok) expect(r.manifest.projects[0]!.build).toBeUndefined()
+  })
+
+  it('applies the Release default and keeps optional target', () => {
+    expect(buildOf('      tool: msbuild\n      file: Builds/App.sln')).toEqual({
+      tool: 'msbuild',
+      file: 'Builds/App.sln',
+      config: 'Release'
+    })
+    expect(buildOf('      tool: cmake\n      file: build\n      config: Debug\n      target: My_Plugin-1.0_Standalone')).toEqual({
+      tool: 'cmake',
+      file: 'build',
+      config: 'Debug',
+      target: 'My_Plugin-1.0_Standalone'
+    })
+  })
+
+  it('normalises separators to forward slashes and drops "." segments', () => {
+    expect(buildOf("      tool: msbuild\n      file: 'Builds\\\\VS2022\\\\.\\\\App.sln'")).toMatchObject({
+      file: 'Builds/VS2022/App.sln'
+    })
+  })
+
+  it.each([
+    ['empty', "''"],
+    ['absolute windows', "'C:\\\\x\\\\a.sln'"],
+    ['drive-relative', "'C:a.sln'"],
+    ['absolute posix', '/etc/a.sln'],
+    ['leading backslash', "'\\\\a.sln'"],
+    ['UNC', "'\\\\\\\\server\\\\share\\\\a.sln'"],
+    ['parent segment', '../a.sln'],
+    ['nested parent segment', "'a/../../a.sln'"],
+    ['backslash parent', "'a\\\\..\\\\..\\\\a.sln'"],
+    ['NUL', '"a\\0b"']
+  ])('rejects file: %s', (_n, value) => {
+    const r = parseManifest(withBuild(`      tool: msbuild\n      file: ${value}`))
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.error).toContain('projects.0.build.file')
+  })
+
+  it.each([
+    ['unknown tool', '      tool: make\n      file: a'],
+    ['bad config', '      tool: cmake\n      file: a\n      config: "Rel ease;x"'],
+    ['numeric config', '      tool: cmake\n      file: a\n      config: Release2'],
+    ['bad target', '      tool: cmake\n      file: a\n      target: "a b"'],
+    ['target with $', '      tool: cmake\n      file: a\n      target: "a$(x)"'],
+    ['target leading dash', '      tool: cmake\n      file: a\n      target: -x'],
+    ['unknown key', '      tool: cmake\n      file: a\n      extra: 1']
+  ])('rejects %s', (_n, block) => {
+    expect(parseManifest(withBuild(block)).ok).toBe(false)
+  })
+})
+
+describe('repository plugins.yaml', () => {
+  it('is a valid manifest', () => {
+    const r = parseManifest(readFileSync(new URL('../plugins.yaml', import.meta.url), 'utf8'))
+    expect(r.ok).toBe(true)
   })
 })

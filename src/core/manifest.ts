@@ -6,6 +6,42 @@ import { z } from 'zod'
 export const STAGES = ['idea', 'alpha', 'beta', 'released'] as const
 export const BUILD_SYSTEMS = ['jucer', 'cmake', 'both'] as const
 
+export const BUILD_TOOLS = ['msbuild', 'cmake'] as const
+
+/** Normalises a project-relative path to forward slashes; null when it is not strictly relative. */
+function normalizeRelativePath(raw: string): string | null {
+  if (raw.trim() === '' || raw.includes('\0')) return null
+  if (/^[\\/]/.test(raw) || /^[A-Za-z]:/.test(raw)) return null // absolute, UNC, drive letter
+  if (isWin32Absolute(raw) || isPosixAbsolute(raw)) return null
+  const segments = raw.split(/[\\/]+/)
+  if (segments.includes('..')) return null
+  return segments.filter((s) => s !== '' && s !== '.').join('/') || '.'
+}
+
+const relativeFile = z.string().transform((raw, ctx) => {
+  const normalized = normalizeRelativePath(raw)
+  if (normalized === null) {
+    ctx.addIssue({ code: 'custom', message: 'must be a non-empty relative path inside the project (no "..", drive or UNC)' })
+    return z.NEVER
+  }
+  return normalized
+})
+
+const buildSchema = z
+  .object({
+    tool: z.enum(BUILD_TOOLS),
+    file: relativeFile,
+    config: z.string().regex(/^[A-Za-z]+$/, 'letters only').default('Release'),
+    target: z
+      .string()
+      .regex(/^[A-Za-z0-9_.-]+$/, 'letters, digits, "_", "." or "-" only')
+      .refine((t) => !t.startsWith('-'), 'must not start with "-"')
+      .optional()
+  })
+  .strict()
+
+export type BuildSpec = z.infer<typeof buildSchema>
+
 const projectSchema = z.object({
   id: z.string().regex(/^[a-z0-9][a-z0-9-]*$/, 'must be lowercase letters, digits or dashes'),
   name: z.string().min(1),
@@ -14,7 +50,8 @@ const projectSchema = z.object({
     .refine((p) => isWin32Absolute(p) || isPosixAbsolute(p), 'path must be absolute'),
   stage: z.enum(STAGES),
   formats: z.array(z.string().min(1)).min(1),
-  buildSystem: z.enum(BUILD_SYSTEMS)
+  buildSystem: z.enum(BUILD_SYSTEMS),
+  build: buildSchema.optional()
 })
 
 const manifestSchema = z

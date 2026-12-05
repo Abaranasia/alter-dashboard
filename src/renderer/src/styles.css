@@ -57,4 +57,5 @@ code { background: #0b0d11; padding: 1px 5px; border-radius: 4px; }
 .bar-count { color: #8890a4; text-align: right; font-variant-numeric: tabular-nums; }
 
 .standalone { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; border-top: 1px solid #232938; padding-top: 10px; font-size: 13px; }
+.standalone-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .standalone-error { flex-basis: 100%; margin: 0; }

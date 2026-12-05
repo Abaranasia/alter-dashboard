@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import type { OverviewResult } from '../../shared/ipc'
+import type { OverviewResult, SimpleResult } from '../../shared/ipc'
 import { createGeneration } from '../../shared/generation'
 import { cardRefreshToken, replaceProjectGit } from '../../shared/overview'
 import { ProjectCard } from './components/ProjectCard'
@@ -78,6 +78,15 @@ export function App() {
     setTab(r.sessionId)
   }
 
+  /** Opens the build terminal like "Work with agent"; the card shows any failure itself. */
+  const build = async (projectId: string): Promise<SimpleResult> => {
+    const r = await window.alter.startBuild(projectId)
+    if (!r.ok) return r
+    terminalStore.add({ id: r.sessionId, projectId: r.projectId, title: r.title })
+    setTab(r.sessionId)
+    return { ok: true }
+  }
+
   const openFolder = async (projectId: string): Promise<void> => {
     const r = await window.alter.openFolder(projectId)
     if (!r.ok) setNotice(r.error)
@@ -135,6 +144,7 @@ export function App() {
                   refreshError={cardErrors[item.project.id] ?? null}
                   onRefresh={(id) => void refreshProject(id)}
                   onWork={(id) => void work(id)}
+                  onBuild={build}
                   onOpenFolder={(id) => void openFolder(id)}
                 />
               ))}

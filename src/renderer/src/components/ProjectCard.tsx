@@ -1,4 +1,4 @@
-import type { ProjectOverview } from '../../../shared/ipc'
+import type { ProjectOverview, SimpleResult } from '../../../shared/ipc'
 import { ProjectProgress } from './ProjectProgress'
 import { StandaloneBuild } from './StandaloneBuild'
 
@@ -17,8 +17,9 @@ export function ProjectCard(props: {
   onRefresh: (projectId: string) => void
   onWork: (projectId: string) => void
   onOpenFolder: (projectId: string) => void
+  onBuild: (projectId: string) => Promise<SimpleResult>
 }) {
-  const { project, git } = props.item
+  const { project, git, canBuild } = props.item
   return (
     <article className="card">
       <header className="card-head">
@@ -111,7 +112,13 @@ export function ProjectCard(props: {
         <button onClick={() => props.onOpenFolder(project.id)}>Open folder</button>
       </footer>
 
-      <StandaloneBuild projectId={project.id} projectName={project.name} refreshToken={props.refreshToken} />
+      <StandaloneBuild
+        projectId={project.id}
+        projectName={project.name}
+        refreshToken={props.refreshToken}
+        canBuild={canBuild}
+        onBuild={props.onBuild}
+      />
     </article>
   )
 }

@@ -1,7 +1,7 @@
 import { app, BrowserWindow, ipcMain, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
+import { readFile, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { readGitStatus, type GitRunner } from '../core/git'
@@ -11,10 +11,12 @@ import { findLatestStandalone, launchLatestStandalone } from '../core/standalone
 import { loadManifest, type Project } from '../core/manifest'
 import { CHANNELS, toStandaloneBuildResult, type StandaloneBuildResult, type OpenspecReadResult, type OverviewResult, type RoadmapReadResult, type SimpleResult, type StartResult } from '../shared/ipc'
 import type { GitStatusResult } from '../core/git'
+import { toProjectOverview } from '../shared/overview'
 import { inputPayload, killPayload, openFolderPayload, projectReadPayload, resizePayload, startPayload } from '../shared/schemas'
 import { nodeFs } from './nodeFs'
 import { spawnDetached } from './spawnDetached'
 import { PtySessions } from './sessions'
+import { buildBuildPlan, checkBuildTarget } from './buildCommand'
 import { buildAgentPlan } from './terminalCommand'
 import { runPtySmoke } from './smoke'
 
@@ -74,10 +76,9 @@ function registerIpc(): void {
     const m = await loadProjects()
     if (!m.ok) return { ok: false, error: m.error }
     const projects = await Promise.all(
-      m.manifest.projects.map(async (project) => ({
-        project,
-        git: await readGitStatus(project.path, { git, pathExists: existsSync })
-      }))
+      m.manifest.projects.map(async (project) =>
+        toProjectOverview(project, await readGitStatus(project.path, { git, pathExists: existsSync }))
+      )
     )
     return { ok: true, projects }
   })
@@ -135,6 +136,29 @@ function registerIpc(): void {
       return { ok: true, sessionId, projectId: project.id, title: project.name }
     } catch (err) {
       return { ok: false, error: `Failed to start terminal: ${(err as Error).message}` }
+    }
+  })
+
+  // Build terminal: the command comes only from the manifest's `build` block; the renderer sends {projectId}.
+  ipcMain.handle(CHANNELS.terminalStartBuild, async (e, raw): Promise<StartResult> => {
+    if (!trusted(e)) return { ok: false, error: 'untrusted sender' }
+    const parsed = projectReadPayload.safeParse(raw)
+    if (!parsed.success) return { ok: false, error: 'invalid payload' }
+    const project = await findProject(parsed.data.projectId)
+    if (!project) return { ok: false, error: 'unknown project' }
+    if (!project.build) return { ok: false, error: `${project.name} has no build block in plugins.yaml` }
+    if (!existsSync(project.path)) return { ok: false, error: `Path does not exist: ${project.path}` }
+    const target = await checkBuildTarget(project.path, project.build.file, {
+      exists: async (p) => existsSync(p),
+      realpath
+    })
+    if (!target.ok) return target
+    try {
+      const plan = buildBuildPlan(project.build, process.env)
+      const sessionId = sessions.start(plan, project.path)
+      return { ok: true, sessionId, projectId: project.id, title: `Build ${project.name}` }
+    } catch (err) {
+      return { ok: false, error: `Failed to start build: ${(err as Error).message}` }
     }
   })
 
