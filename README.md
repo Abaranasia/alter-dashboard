@@ -8,13 +8,15 @@ Stack: Electron + electron-vite + React + TypeScript, xterm.js + node-pty (ConPT
 ## Install / run / test
 
 ```bash
-npm install            # node-pty ships Windows prebuilds; no compiler needed
-npm run dev            # start the app with HMR
-npm run build          # production build into ./out
-npm run typecheck
-npm test               # vitest (core readers, terminal command builder, build discovery)
-npm run smoke:pty      # headless proof that node-pty loads under Electron's ABI
+pnpm install           # node-pty ships Windows prebuilds; no compiler needed
+pnpm dev                # start the app with HMR
+pnpm build              # production build into ./out
+pnpm typecheck
+pnpm test                # vitest (core readers, terminal command builder, build discovery)
+pnpm smoke:pty          # headless proof that node-pty loads under Electron's ABI
 ```
+
+Package manager: pnpm (pinned in `packageManager`). Build scripts are allowed only for `electron` and `node-pty` in `pnpm-workspace.yaml`. If `pnpm dev` fails with `Electron uninstall`, run `node node_modules/electron/install.js` once to download the binary.
 
 Projects live in `plugins.yaml` (absolute paths; `stage`: idea|alpha|beta|released; `buildSystem`: jucer|cmake|both).
 Requirements at runtime: `git`, PowerShell and the `claude` CLI on `PATH`.
