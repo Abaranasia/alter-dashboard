@@ -1,0 +1,28 @@
+# Alter-Dashboard project manifest. Paths must be absolute.
+# stage: idea | alpha | beta | released
+# buildSystem: jucer | cmake | both
+projects:
+  - id: berlin
+    name: Berlin
+    path: H:\Proyectos\Juce\Plugins\Berlin
+    stage: alpha
+    formats: [VST3, Standalone]
+    buildSystem: jucer
+  - id: ethernauta
+    name: Ethernauta
+    path: H:\Proyectos\Juce\Plugins\Ethernauta
+    stage: alpha
+    formats: [VST3, Standalone]
+    buildSystem: cmake
+  - id: grains
+    name: Grains
+    path: H:\Proyectos\Juce\Plugins\Grains
+    stage: alpha
+    formats: [VST3, Standalone]
+    buildSystem: both
+  - id: millenia
+    name: Millenia
+    path: H:\Proyectos\Juce\Plugins\Millenia
+    stage: alpha
+    formats: [VST3, Standalone]
+    buildSystem: jucer
