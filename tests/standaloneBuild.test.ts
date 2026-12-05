@@ -89,6 +89,110 @@ describe('findLatestStandalone', () => {
   })
 })
 
+describe('helper executable rule', () => {
+  const found = async (file: string) => {
+    const f = VS('Release', file)
+    return findLatestStandalone(P, fakeFs({ [f]: 'x' }))
+  }
+
+  it.each(['CrashSynth.exe', 'SetupSynth.exe', 'InstallerLab.exe', 'RedistDrums.exe', 'Reinstall Echo.exe'])(
+    'keeps real plugin %s',
+    async (file) => {
+      expect(await found(file)).toMatchObject({ ok: true, present: true })
+    }
+  )
+
+  it.each(['unins000.exe', 'Setup.EXE', 'setup_x64.exe', 'Installer.exe', 'install.exe', 'vc_redist.x64.exe', 'vcredist_x86.exe', 'crashpad_handler.exe', 'CrashReporter.exe', 'CrashReport.exe'])(
+    'ignores helper %s',
+    async (file) => {
+      expect(await found(file)).toEqual({ ok: true, present: false })
+    }
+  )
+})
+
+describe('build root detection', () => {
+  const at = (dir: string) => `${P}/${dir}/Proj_artefacts/Release/Standalone/Proj.exe`
+
+  it.each(['build64', 'buildRelease', 'build2', 'Build', 'Builds', 'build-x', 'cmake-build-release', 'out'])('scans %s', async (dir) => {
+    expect(await findLatestStandalone(P, fakeFs({ [at(dir)]: 'x' }))).toMatchObject({ present: true, exePath: at(dir) })
+  })
+
+  it.each(['rebuild', 'src', 'prebuild', 'output'])('does not scan %s', async (dir) => {
+    expect(await findLatestStandalone(P, fakeFs({ [at(dir)]: 'x' }))).toEqual({ ok: true, present: false })
+  })
+})
+
+describe('scan bounds', () => {
+  const instrument = (fs: ReturnType<typeof fakeFs>, delay: (p: string) => number = () => 1) => {
+    const stats = { inFlight: 0, max: 0, lists: 0 }
+    const wrap = <A extends unknown[], R>(fn: (...a: A) => Promise<R>, count: boolean) =>
+      async (p: string, ...rest: unknown[]) => {
+        if (count) stats.lists++
+        stats.inFlight++
+        stats.max = Math.max(stats.max, stats.inFlight)
+        try {
+          await new Promise((r) => setTimeout(r, delay(p)))
+          return await (fn as (...a: unknown[]) => Promise<R>)(p, ...rest)
+        } finally {
+          stats.inFlight--
+        }
+      }
+    return { stats, fs: { ...fs, listDir: wrap(fs.listDir, true), stat: wrap(fs.stat, false) } as typeof fs }
+  }
+
+  const wide = (n: number) => {
+    const files: Record<string, string> = {}
+    for (let i = 0; i < n; i++) files[`${P}/build/p${i}_artefacts/Release/Standalone/P${i}.exe`] = 'x'
+    return files
+  }
+
+  it('never exceeds the concurrency limit', async () => {
+    const { fs, stats } = instrument(fakeFs(wide(40)))
+    const r = await findLatestStandalone(P, fs)
+    expect(r).toMatchObject({ ok: true, present: true })
+    expect(stats.max).toBeLessThanOrEqual(8)
+    expect(stats.max).toBeGreaterThan(1)
+  })
+
+  it('honours a custom concurrency option', async () => {
+    const { fs, stats } = instrument(fakeFs(wide(20)))
+    await findLatestStandalone(P, fs, { concurrency: 2 })
+    expect(stats.max).toBeLessThanOrEqual(2)
+  })
+
+  it('stops descending after the directory budget but still returns an early find', async () => {
+    const files = wide(1)
+    files[`${P}/Builds/VS/x64/Release/Standalone Plugin/Early.exe`] = 'x'
+    for (let i = 0; i < 30; i++) files[`${P}/build-z/d${i}/e/f/g/h/junk.txt`] = 'x'
+    const { fs, stats } = instrument(fakeFs(files))
+    const r = await findLatestStandalone(P, fs, { maxDirs: 40 })
+    expect(r).toMatchObject({ ok: true, present: true })
+    // budget counts scanned directories; +1 project root, + standalone folders listed for exes
+    expect(stats.lists).toBeLessThanOrEqual(40 + 1 + 2)
+  })
+
+  it('degrades to "absent" (never throws) when the budget runs out before any build', async () => {
+    const f = VS('Release')
+    expect(await findLatestStandalone(P, fakeFs({ [f]: 'x' }), { maxDirs: 1 })).toEqual({ ok: true, present: false })
+  })
+
+  it('is deterministic regardless of listDir latency (mtime then path tie-break)', async () => {
+    const files = wide(15)
+    const mtimes: Record<string, number> = {}
+    for (const k of Object.keys(files)) mtimes[k] = 500
+    const expected = `${P}/build/p0_artefacts/Release/Standalone/P0.exe`
+    let seed = 1
+    for (let run = 0; run < 5; run++) {
+      const lat = new Map<string, number>()
+      const { fs } = instrument(fakeFs(files, { mtimes }), (p) => {
+        if (!lat.has(p)) lat.set(p, (seed = (seed * 48271) % 2147483647) % 7)
+        return lat.get(p)!
+      })
+      expect(await findLatestStandalone(P, fs)).toMatchObject({ exePath: expected })
+    }
+  })
+})
+
 describe('launchLatestStandalone', () => {
   it('does not spawn when no build exists', async () => {
     const spawn = vi.fn<SpawnPort>()
