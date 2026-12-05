@@ -9,7 +9,7 @@ export function StandaloneBuild(props: {
   refreshToken: number
   /** True when plugins.yaml defines a build block; the command itself never reaches the renderer. */
   canBuild: boolean
-  /** True while this project's build terminal is alive (until it exits or its tab is closed). */
+  /** True while a build is in progress for this project (cleared when it finishes, exits or its tab closes). */
   building: boolean
   onBuild: (projectId: string) => Promise<SimpleResult>
 }) {
@@ -95,7 +95,7 @@ export function StandaloneBuild(props: {
             aria-busy={starting || props.building}
             title={
               props.building
-                ? `A ${props.projectName} build is running; close its terminal tab to build again`
+                ? `A ${props.projectName} build is in progress; wait for it to finish`
                 : `Run the ${props.projectName} build in a terminal tab`
             }
             aria-label={

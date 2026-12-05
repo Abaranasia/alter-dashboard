@@ -17,7 +17,7 @@ export function ProjectCard(props: {
   onRefresh: (projectId: string) => void
   onWork: (projectId: string) => void
   onOpenFolder: (projectId: string) => void
-  /** True while this project's build terminal is alive. */
+  /** True while a build is in progress for this project (cleared when it finishes, exits or its tab closes). */
   building: boolean
   onBuild: (projectId: string) => Promise<SimpleResult>
 }) {

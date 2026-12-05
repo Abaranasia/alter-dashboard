@@ -16,8 +16,8 @@ import { inputPayload, killPayload, openFolderPayload, projectReadPayload, resiz
 import { nodeFs } from './nodeFs'
 import { spawnDetached } from './spawnDetached'
 import { PtySessions } from './sessions'
-import { BuildTracker } from './buildTracker'
-import { BuildCompletionDetector } from './buildCompletion'
+import { BuildGuard, teardownSessions } from './buildGuard'
+import { shouldTeardownOnNavigation } from './rendererLifecycle'
 import { buildBuildPlan, checkBuildTarget, isInside } from './buildCommand'
 import { buildAgentPlan } from './terminalCommand'
 import { runPtySmoke } from './smoke'
@@ -43,24 +43,26 @@ async function findProject(id: string): Promise<Project | null> {
 }
 
 let mainWindow: BrowserWindow | null = null
-const builds = new BuildTracker()
-/** One detector per live build session; removed on completion, exit or kill. */
-const buildDetectors = new Map<string, BuildCompletionDetector>()
+const builds = new BuildGuard()
+/** Main-frame document navigations started so far; the first one is the initial load. */
+let documentsStarted = 0
+/** Sends to the renderer unless the window is gone (ptys may emit while the window is closing). */
+function sendToRenderer(channel: string, payload: unknown): void {
+  const wc = mainWindow?.webContents
+  if (wc && !wc.isDestroyed()) wc.send(channel, payload)
+}
 const sessions = new PtySessions({
   data: (sessionId, data) => {
-    mainWindow?.webContents.send(CHANNELS.terminalData, { sessionId, data })
-    const done = buildDetectors.get(sessionId)?.feed(data)
+    sendToRenderer(CHANNELS.terminalData, { sessionId, data })
+    const done = builds.feed(sessionId, data)
     if (done) {
-      // Build finished: free the slot, keep the pty open so the user can read the output.
-      buildDetectors.delete(sessionId)
-      builds.release(sessionId)
-      mainWindow?.webContents.send(CHANNELS.buildFinished, { sessionId, ok: done.ok })
+      // Build finished: the slot is already free; the pty stays open so the user can read the output.
+      sendToRenderer(CHANNELS.buildFinished, { sessionId, ok: done.ok })
     }
   },
   exit: (sessionId, exitCode) => {
-    buildDetectors.delete(sessionId)
-    builds.release(sessionId)
-    mainWindow?.webContents.send(CHANNELS.terminalExit, { sessionId, exitCode })
+    builds.end(sessionId)
+    sendToRenderer(CHANNELS.terminalExit, { sessionId, exitCode })
   }
 })
 
@@ -173,11 +175,7 @@ function registerIpc(): void {
     if (!target.ok) return target
     try {
       const plan = buildBuildPlan(project.build, process.env)
-      const started = await builds.tryStart(project.id, () => {
-        const id = sessions.start(plan, project.path)
-        buildDetectors.set(id, new BuildCompletionDetector())
-        return id
-      })
+      const started = await builds.tryStart(project.id, () => sessions.start(plan, project.path))
       if (!started.ok) return { ok: false, error: `A build is already running for ${project.name}.` }
       return { ok: true, sessionId: started.sessionId, projectId: project.id, title: `Build ${project.name}` }
     } catch (err) {
@@ -197,11 +195,13 @@ function registerIpc(): void {
     const p = killPayload.safeParse(raw)
     if (!trusted(e) || !p.success) return
     // Free the build slot now so a new click works right after the tab is closed; pty exit is async.
-    buildDetectors.delete(p.data.sessionId)
-    builds.release(p.data.sessionId)
+    builds.end(p.data.sessionId)
     sessions.kill(p.data.sessionId)
   })
 }
+
+/** The renderer lost (or is losing) its terminal tabs, so nothing could close these sessions: end them. */
+const endAllSessions = (): void => teardownSessions(sessions, builds)
 
 function createWindow(): void {
   mainWindow = new BrowserWindow({
@@ -220,10 +220,20 @@ function createWindow(): void {
   // No remote content: block popups and any navigation away from the app.
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   mainWindow.webContents.on('will-navigate', (ev) => ev.preventDefault())
+  documentsStarted = 0
+  // A reload or new document wipes the renderer's terminal store; a crash does too.
+  mainWindow.webContents.on('did-start-navigation', (details) => {
+    if (details.isMainFrame && !details.isSameDocument) {
+      if (shouldTeardownOnNavigation({ isMainFrame: true, isSameDocument: false, documentsStarted })) endAllSessions()
+      documentsStarted++
+    }
+  })
+  mainWindow.webContents.on('render-process-gone', endAllSessions)
 
   const devUrl = process.env['ELECTRON_RENDERER_URL']
   if (!app.isPackaged && devUrl) void mainWindow.loadURL(devUrl)
   else void mainWindow.loadFile(join(__dirname, '../renderer/index.html'))
+  mainWindow.on('close', endAllSessions)
   mainWindow.on('closed', () => {
     mainWindow = null
   })
@@ -244,13 +254,9 @@ if (process.env['ALTER_PTY_SMOKE'] === '1') {
       if (BrowserWindow.getAllWindows().length === 0) createWindow()
     })
   })
-  app.on('before-quit', () => {
-    sessions.killAll()
-    builds.clear()
-  })
+  app.on('before-quit', endAllSessions)
   app.on('window-all-closed', () => {
-    sessions.killAll()
-    builds.clear()
+    endAllSessions()
     app.quit()
   })
 }

@@ -1,6 +1,7 @@
 import { posix, win32 } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { BUILD_ENV, CMAKE_SCRIPT, MSBUILD_SCRIPT, buildBuildPlan, checkBuildTarget, isInside } from '../src/main/buildCommand'
+import { BUILD_MARKERS } from '../src/main/buildCompletion'
 import { encodePowerShell } from '../src/main/terminalCommand'
 
 const evil = 'a b"c\';$(calc)`x'
@@ -54,6 +55,16 @@ describe('buildBuildPlan', () => {
     expect(CMAKE_SCRIPT).toContain('--build')
     expect(CMAKE_SCRIPT).toContain('--config')
     expect(CMAKE_SCRIPT).toContain('--target')
+  })
+})
+
+describe('build markers', () => {
+  it.each([
+    ['msbuild', MSBUILD_SCRIPT],
+    ['cmake', CMAKE_SCRIPT]
+  ] as const)('%s script prints exactly BUILD_MARKERS', (_tool, script) => {
+    expect(script).toContain(`Write-Host '${BUILD_MARKERS.succeeded}'`)
+    expect(script).toContain(`Write-Host '${BUILD_MARKERS.failed}'`)
   })
 })
 

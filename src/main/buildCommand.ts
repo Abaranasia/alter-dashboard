@@ -1,5 +1,6 @@
 import nodePath from 'node:path'
 import type { BuildSpec } from '../core/manifest'
+import { BUILD_MARKERS } from './buildCompletion'
 import { encodePowerShell, type SpawnPlan } from './terminalCommand'
 
 type PlatformPath = typeof nodePath
@@ -26,9 +27,9 @@ const PRELUDE = [
 const EPILOGUE = [
   "Write-Host ''",
   'if ($ok) {',
-  "  Write-Host '=== BUILD SUCCEEDED ===' -ForegroundColor Green",
+  `  Write-Host '${BUILD_MARKERS.succeeded}' -ForegroundColor Green`,
   '} else {',
-  "  Write-Host '=== BUILD FAILED ===' -ForegroundColor Red",
+  `  Write-Host '${BUILD_MARKERS.failed}' -ForegroundColor Red`,
   '}'
 ]
 
