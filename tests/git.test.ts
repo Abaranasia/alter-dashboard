@@ -83,7 +83,8 @@ describe('readGitStatus', () => {
     const git = fakeGit({
       ...healthy,
       'rev-parse --verify': new Error('fatal: Needed a single revision'),
-      'log': new Error('fatal: your current branch does not have any commits yet'),
+      'log -1': new Error('fatal: no commits yet'),
+      'log -n': new Error('fatal: no commits yet'),
       describe: new Error('fatal: no commits')
     })
     const r = await readGitStatus('/p', deps(git))
