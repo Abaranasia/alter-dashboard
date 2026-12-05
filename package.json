@@ -7,8 +7,10 @@
   "scripts": {
     "dev": "electron-vite dev",
     "build": "electron-vite build",
-    "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "vitest run"
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "preview": "electron-vite preview",
+    "smoke:pty": "node scripts/smoke-pty.mjs"
   },
   "devDependencies": {
     "@electron/rebuild": "^4.2.1",

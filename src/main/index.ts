@@ -1,0 +1,146 @@
+import { app, BrowserWindow, ipcMain, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
+import { execFile } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { promisify } from 'node:util'
+import { readGitStatus, type GitRunner } from '../core/git'
+import { loadManifest, type Project } from '../core/manifest'
+import { CHANNELS, type OverviewResult, type SimpleResult, type StartResult } from '../shared/ipc'
+import { inputPayload, killPayload, openFolderPayload, resizePayload, startPayload } from '../shared/schemas'
+import { PtySessions } from './sessions'
+import { buildAgentPlan } from './terminalCommand'
+import { runPtySmoke } from './smoke'
+
+const execFileAsync = promisify(execFile)
+
+/** Real GitRunner: execFile with an argument array, never a shell string. */
+const git: GitRunner = async (cwd, args) => {
+  const { stdout } = await execFileAsync('git', ['-C', cwd, ...args], {
+    windowsHide: true,
+    maxBuffer: 10 * 1024 * 1024,
+    timeout: 15_000
+  })
+  return stdout
+}
+
+const manifestPath = (): string => join(app.getAppPath(), 'plugins.yaml')
+const loadProjects = () => loadManifest(manifestPath(), (p) => readFile(p, 'utf8'))
+
+async function findProject(id: string): Promise<Project | null> {
+  const m = await loadProjects()
+  return m.ok ? (m.manifest.projects.find((p) => p.id === id) ?? null) : null
+}
+
+let mainWindow: BrowserWindow | null = null
+const sessions = new PtySessions({
+  data: (sessionId, data) => mainWindow?.webContents.send(CHANNELS.terminalData, { sessionId, data }),
+  exit: (sessionId, exitCode) => mainWindow?.webContents.send(CHANNELS.terminalExit, { sessionId, exitCode })
+})
+
+/** Only accept IPC from our own window's top frame. */
+function trusted(e: IpcMainEvent | IpcMainInvokeEvent): boolean {
+  return mainWindow !== null && e.sender === mainWindow.webContents && e.senderFrame === mainWindow.webContents.mainFrame
+}
+
+function registerIpc(): void {
+  ipcMain.handle(CHANNELS.overview, async (e): Promise<OverviewResult> => {
+    if (!trusted(e)) return { ok: false, error: 'untrusted sender' }
+    const m = await loadProjects()
+    if (!m.ok) return { ok: false, error: m.error }
+    const projects = await Promise.all(
+      m.manifest.projects.map(async (project) => ({
+        project,
+        git: await readGitStatus(project.path, { git, pathExists: existsSync })
+      }))
+    )
+    return { ok: true, projects }
+  })
+
+  ipcMain.handle(CHANNELS.openFolder, async (e, raw): Promise<SimpleResult> => {
+    if (!trusted(e)) return { ok: false, error: 'untrusted sender' }
+    const parsed = openFolderPayload.safeParse(raw)
+    if (!parsed.success) return { ok: false, error: 'invalid payload' }
+    const project = await findProject(parsed.data.projectId)
+    if (!project) return { ok: false, error: 'unknown project' }
+    const err = await shell.openPath(project.path)
+    return err ? { ok: false, error: err } : { ok: true }
+  })
+
+  ipcMain.handle(CHANNELS.terminalStart, async (e, raw): Promise<StartResult> => {
+    if (!trusted(e)) return { ok: false, error: 'untrusted sender' }
+    const parsed = startPayload.safeParse(raw)
+    if (!parsed.success) return { ok: false, error: 'invalid payload' }
+    const project = await findProject(parsed.data.projectId)
+    if (!project) return { ok: false, error: 'unknown project' }
+    if (!existsSync(project.path)) return { ok: false, error: `Path does not exist: ${project.path}` }
+    try {
+      const plan = buildAgentPlan(parsed.data.task, process.env)
+      const sessionId = sessions.start(plan, project.path)
+      return { ok: true, sessionId, projectId: project.id, title: project.name }
+    } catch (err) {
+      return { ok: false, error: `Failed to start terminal: ${(err as Error).message}` }
+    }
+  })
+
+  ipcMain.on(CHANNELS.terminalInput, (e, raw) => {
+    const p = inputPayload.safeParse(raw)
+    if (trusted(e) && p.success) sessions.write(p.data.sessionId, p.data.data)
+  })
+  ipcMain.on(CHANNELS.terminalResize, (e, raw) => {
+    const p = resizePayload.safeParse(raw)
+    if (trusted(e) && p.success) sessions.resize(p.data.sessionId, p.data.cols, p.data.rows)
+  })
+  ipcMain.on(CHANNELS.terminalKill, (e, raw) => {
+    const p = killPayload.safeParse(raw)
+    if (trusted(e) && p.success) sessions.kill(p.data.sessionId)
+  })
+}
+
+function createWindow(): void {
+  mainWindow = new BrowserWindow({
+    width: 1280,
+    height: 820,
+    backgroundColor: '#0f1115',
+    title: 'Alter-Dashboard',
+    webPreferences: {
+      preload: join(__dirname, '../preload/index.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true
+    }
+  })
+  mainWindow.setMenuBarVisibility(false)
+  // No remote content: block popups and any navigation away from the app.
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  mainWindow.webContents.on('will-navigate', (ev) => ev.preventDefault())
+
+  const devUrl = process.env['ELECTRON_RENDERER_URL']
+  if (!app.isPackaged && devUrl) void mainWindow.loadURL(devUrl)
+  else void mainWindow.loadFile(join(__dirname, '../renderer/index.html'))
+  mainWindow.on('closed', () => {
+    mainWindow = null
+  })
+}
+
+if (process.env['ALTER_PTY_SMOKE'] === '1') {
+  // Headless proof that node-pty loads and works under Electron's ABI.
+  void app.whenReady().then(async () => {
+    const r = await runPtySmoke()
+    console.log(`[pty-smoke] ${r.ok ? 'OK' : 'FAIL'}: ${r.detail}`)
+    app.exit(r.ok ? 0 : 1)
+  })
+} else {
+  app.whenReady().then(() => {
+    registerIpc()
+    createWindow()
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    })
+  })
+  app.on('before-quit', () => sessions.killAll())
+  app.on('window-all-closed', () => {
+    sessions.killAll()
+    app.quit()
+  })
+}

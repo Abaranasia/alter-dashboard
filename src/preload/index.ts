@@ -1,0 +1,21 @@
+import { contextBridge, ipcRenderer } from 'electron'
+import { CHANNELS, type AlterApi, type TerminalDataEvent, type TerminalExitEvent } from '../shared/ipc'
+
+function subscribe<T>(channel: string, cb: (e: T) => void): () => void {
+  const listener = (_: unknown, payload: T): void => cb(payload)
+  ipcRenderer.on(channel, listener)
+  return () => ipcRenderer.removeListener(channel, listener)
+}
+
+const api: AlterApi = {
+  getOverview: () => ipcRenderer.invoke(CHANNELS.overview),
+  openFolder: (projectId) => ipcRenderer.invoke(CHANNELS.openFolder, { projectId }),
+  startTerminal: (projectId, task) => ipcRenderer.invoke(CHANNELS.terminalStart, { projectId, task }),
+  sendInput: (sessionId, data) => ipcRenderer.send(CHANNELS.terminalInput, { sessionId, data }),
+  resize: (sessionId, cols, rows) => ipcRenderer.send(CHANNELS.terminalResize, { sessionId, cols, rows }),
+  kill: (sessionId) => ipcRenderer.send(CHANNELS.terminalKill, { sessionId }),
+  onTerminalData: (cb) => subscribe<TerminalDataEvent>(CHANNELS.terminalData, cb),
+  onTerminalExit: (cb) => subscribe<TerminalExitEvent>(CHANNELS.terminalExit, cb)
+}
+
+contextBridge.exposeInMainWorld('alter', api)
