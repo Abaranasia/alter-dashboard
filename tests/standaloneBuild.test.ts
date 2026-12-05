@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { findLatestStandalone, launchLatestStandalone, type SpawnPort } from '../src/core/standaloneBuild'
+import { findLatestStandalone, isHelperStem, launchLatestStandalone, type SpawnPort } from '../src/core/standaloneBuild'
 import { fakeFs } from './fakeFs'
 
 const P = 'H:/proj/Millenia'
@@ -102,6 +102,19 @@ describe('helper executable rule', () => {
     }
   )
 
+  it('stays fast on pathological stems (no regex backtracking blow-up) and keeps them', () => {
+    for (const stem of ['setup' + '1'.repeat(40) + 'x', 'setup' + '1_'.repeat(30) + 'x', 'install' + '-1.1'.repeat(30) + '!']) {
+      const t0 = performance.now()
+      const helper = isHelperStem(stem)
+      expect(performance.now() - t0).toBeLessThan(200)
+      expect(helper).toBe(false)
+    }
+  })
+
+  it.each(['setup-1.2.exe', 'install_v2.exe', 'Uninstaller_win64.exe', 'setup_x64_1.0.exe'])('ignores versioned helper %s', async (file) => {
+    expect(await found(file)).toEqual({ ok: true, present: false })
+  })
+
   it.each(['unins000.exe', 'Setup.EXE', 'setup_x64.exe', 'Installer.exe', 'install.exe', 'vc_redist.x64.exe', 'vcredist_x86.exe', 'crashpad_handler.exe', 'CrashReporter.exe', 'CrashReport.exe'])(
     'ignores helper %s',
     async (file) => {
@@ -160,15 +173,32 @@ describe('scan bounds', () => {
     expect(stats.max).toBeLessThanOrEqual(2)
   })
 
-  it('stops descending after the directory budget but still returns an early find', async () => {
-    const files = wide(1)
-    files[`${P}/Builds/VS/x64/Release/Standalone Plugin/Early.exe`] = 'x'
-    for (let i = 0; i < 30; i++) files[`${P}/build-z/d${i}/e/f/g/h/junk.txt`] = 'x'
-    const { fs, stats } = instrument(fakeFs(files))
-    const r = await findLatestStandalone(P, fs, { maxDirs: 40 })
-    expect(r).toMatchObject({ ok: true, present: true })
-    // budget counts scanned directories; +1 project root, + standalone folders listed for exes
-    expect(stats.lists).toBeLessThanOrEqual(40 + 1 + 2)
+  describe('directory budget', () => {
+    const EARLY = `${P}/build-a/Early_artefacts/Release/Standalone/Early.exe`
+    const LATE = `${P}/build-z/d9/e/f/g/h/Late_artefacts/Release/Standalone/Late.exe`
+    // Shallow, sorted-first Early (3 listed levels) vs. a deep junk forest under build-z hiding Late (8 levels).
+    const forest = (withEarly: boolean) => {
+      const files: Record<string, string> = { [LATE]: 'x' }
+      if (withEarly) files[EARLY] = 'x'
+      for (let i = 0; i < 10; i++) files[`${P}/build-z/d${i}/e/f/g/h/junk.txt`] = 'x'
+      return files
+    }
+    const mtimes = { [EARLY]: 100, [LATE]: 900 } // Late is newer: only the cutoff can make Early win
+    const BUDGET = 15
+
+    it('returns the early in-budget exe, never reaches deeper content, and bounds listDir calls', async () => {
+      const { fs, stats } = instrument(fakeFs(forest(true), { mtimes }))
+      const r = await findLatestStandalone(P, fs, { maxDirs: BUDGET })
+      expect(r).toMatchObject({ ok: true, present: true, exePath: EARLY, config: 'Release' })
+      // budget + project root listing + the one standalone folder listed for exes
+      expect(stats.lists).toBeLessThanOrEqual(BUDGET + 1 + 1)
+    })
+
+    it('does not find a build located beyond the budget (but finds it with the default budget)', async () => {
+      const only = { [LATE]: 'x', ...Object.fromEntries(Object.keys(forest(false)).map((k) => [k, 'x'])) }
+      expect(await findLatestStandalone(P, fakeFs(only), { maxDirs: BUDGET })).toEqual({ ok: true, present: false })
+      expect(await findLatestStandalone(P, fakeFs(only))).toMatchObject({ present: true, exePath: LATE })
+    })
   })
 
   it('degrades to "absent" (never throws) when the budget runs out before any build', async () => {

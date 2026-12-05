@@ -35,7 +35,9 @@ const SKIP_DIR = /^(CMakeFiles|_deps|node_modules|\.git)$|\.dir$/i
  *  - starts with "vcredist" or "vc_redist"     (vc_redist.x64, vcredist_x86)
  *  - crashpad_handler, crashreporter, crashreport(er), crash_report, crash-handler
  */
-const ARCH_SUFFIX = '(?:[-_. ]?(?:x64|x86|win32|win64|v?\d[\d.]*))*'
+// Linear-time by construction: at most 4 tokens; a version token needs a mandatory separator and
+// digit runs have a single partitioning (\d+ then \.\d+ groups), so nothing can backtrack exponentially.
+const ARCH_SUFFIX = String.raw`(?:[-_. ]?(?:x64|x86|win32|win64)|[-_. ]v?\d+(?:\.\d+)*){0,4}`
 const HELPER_STEM = [
   /^unins/,
   new RegExp(`^(?:setup|install(?:er)?|uninstaller)${ARCH_SUFFIX}$`),
