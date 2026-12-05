@@ -1,0 +1,41 @@
+:root { color-scheme: dark; font-family: "Segoe UI", system-ui, sans-serif; }
+* { box-sizing: border-box; }
+html, body, #root { height: 100%; margin: 0; background: #0f1115; color: #d7dae0; }
+button { background: #1d212a; color: inherit; border: 1px solid #2c3240; border-radius: 6px; padding: 6px 12px; cursor: pointer; font: inherit; }
+button:hover:not(:disabled) { background: #262c38; }
+button:disabled { opacity: 0.5; cursor: default; }
+button.primary { background: #3b5bdb; border-color: #3b5bdb; color: #fff; }
+button.primary:hover:not(:disabled) { background: #4c6ef5; }
+.app { display: flex; flex-direction: column; height: 100%; }
+.tabs { display: flex; gap: 2px; padding: 6px 8px 0; background: #0b0d11; border-bottom: 1px solid #1d212a; overflow-x: auto; }
+.tab { display: inline-flex; align-items: center; background: #151922; border: 1px solid #1d212a; border-bottom: none; border-radius: 6px 6px 0 0; padding: 0; color: #9aa1b2; }
+.tab.active { background: #0f1115; color: #fff; border-color: #2c3240; }
+.tab button, button.tab { background: transparent; border: none; border-radius: 0; padding: 6px 12px; color: inherit; }
+.tab-close { padding: 6px 8px !important; opacity: 0.6; }
+.tab-close:hover { opacity: 1; color: #ff6b6b; }
+.notice { background: #4a1f24; color: #ffc9c9; padding: 8px 16px; cursor: pointer; }
+.content { flex: 1; min-height: 0; padding: 16px; overflow: auto; position: relative; }
+.toolbar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+h1 { margin: 0; font-size: 20px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 16px; }
+.card { background: #151922; border: 1px solid #232938; border-radius: 10px; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+.card-head { display: flex; align-items: center; justify-content: space-between; }
+.card h2 { margin: 0; font-size: 18px; }
+.card h3 { margin: 0 0 4px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: #8890a4; }
+.badge { font-size: 11px; text-transform: uppercase; padding: 2px 8px; border-radius: 10px; background: #2c3240; }
+.stage-alpha { background: #5c3b00; color: #ffd08a; }
+.stage-beta { background: #1c3d5a; color: #9fd3ff; }
+.stage-released { background: #1d4d2b; color: #9fe5b2; }
+.stage-idea { background: #3a2a52; color: #d4b8ff; }
+.meta, .muted { color: #8890a4; font-size: 13px; }
+.git { display: grid; grid-template-columns: 90px 1fr; gap: 4px 8px; margin: 0; font-size: 13px; }
+.git dt { color: #8890a4; }
+.git dd { margin: 0; word-break: break-word; }
+code { background: #0b0d11; padding: 1px 5px; border-radius: 4px; }
+.dirty { color: #ffb454; }
+.clean { color: #6fcf97; }
+.features ul { margin: 0; padding-left: 18px; font-size: 13px; }
+.error { color: #ff8787; font-size: 13px; white-space: pre-wrap; }
+.placeholder { border: 1px dashed #2c3240; border-radius: 8px; padding: 18px; text-align: center; color: #5b6377; font-size: 12px; }
+.actions { display: flex; gap: 8px; margin-top: auto; }
+.terminal-host { position: absolute; inset: 0; padding: 8px; background: #0b0d11; }
