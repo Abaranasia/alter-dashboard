@@ -9,6 +9,7 @@ import { readOpenspec } from '../core/openspec'
 import { readRoadmap } from '../core/roadmap'
 import { loadManifest, type Project } from '../core/manifest'
 import { CHANNELS, type OpenspecReadResult, type OverviewResult, type RoadmapReadResult, type SimpleResult, type StartResult } from '../shared/ipc'
+import type { GitStatusResult } from '../core/git'
 import { inputPayload, killPayload, openFolderPayload, projectReadPayload, resizePayload, startPayload } from '../shared/schemas'
 import { nodeFs } from './nodeFs'
 import { PtySessions } from './sessions'
@@ -46,6 +47,25 @@ function trusted(e: IpcMainEvent | IpcMainInvokeEvent): boolean {
   return mainWindow !== null && e.sender === mainWindow.webContents && e.senderFrame === mainWindow.webContents.mainFrame
 }
 
+/**
+ * Read-only per-project channel: checks the sender, validates {projectId} with zod and
+ * resolves the path from the manifest. The renderer never supplies a path.
+ */
+function handleProjectRead<T extends { ok: boolean }>(
+  channel: string,
+  fail: (error: string) => T,
+  read: (project: Project) => Promise<T>
+): void {
+  ipcMain.handle(channel, async (e, raw): Promise<T> => {
+    if (!trusted(e)) return fail('untrusted sender')
+    const parsed = projectReadPayload.safeParse(raw)
+    if (!parsed.success) return fail('invalid payload')
+    const project = await findProject(parsed.data.projectId)
+    if (!project) return fail('unknown project')
+    return read(project)
+  })
+}
+
 function registerIpc(): void {
   ipcMain.handle(CHANNELS.overview, async (e): Promise<OverviewResult> => {
     if (!trusted(e)) return { ok: false, error: 'untrusted sender' }
@@ -70,23 +90,23 @@ function registerIpc(): void {
     return err ? { ok: false, error: err } : { ok: true }
   })
 
-  ipcMain.handle(CHANNELS.openspec, async (e, raw): Promise<OpenspecReadResult> => {
-    if (!trusted(e)) return { ok: false, error: 'untrusted sender' }
-    const parsed = projectReadPayload.safeParse(raw)
-    if (!parsed.success) return { ok: false, error: 'invalid payload' }
-    const project = await findProject(parsed.data.projectId)
-    if (!project) return { ok: false, error: 'unknown project' }
-    return readOpenspec(project.path, { fs: nodeFs })
-  })
+  handleProjectRead<OpenspecReadResult>(
+    CHANNELS.openspec,
+    (error) => ({ ok: false, error }),
+    (project) => readOpenspec(project.path, { fs: nodeFs })
+  )
 
-  ipcMain.handle(CHANNELS.roadmap, async (e, raw): Promise<RoadmapReadResult> => {
-    if (!trusted(e)) return { ok: false, error: 'untrusted sender' }
-    const parsed = projectReadPayload.safeParse(raw)
-    if (!parsed.success) return { ok: false, error: 'invalid payload' }
-    const project = await findProject(parsed.data.projectId)
-    if (!project) return { ok: false, error: 'unknown project' }
-    return readRoadmap(project.path, { fs: nodeFs })
-  })
+  handleProjectRead<RoadmapReadResult>(
+    CHANNELS.roadmap,
+    (error) => ({ ok: false, error }),
+    (project) => readRoadmap(project.path, { fs: nodeFs })
+  )
+
+  handleProjectRead<GitStatusResult>(
+    CHANNELS.gitStatus,
+    (error) => ({ ok: false, code: 'git-failed', error }),
+    (project) => readGitStatus(project.path, { git, pathExists: existsSync })
+  )
 
   ipcMain.handle(CHANNELS.terminalStart, async (e, raw): Promise<StartResult> => {
     if (!trusted(e)) return { ok: false, error: 'untrusted sender' }

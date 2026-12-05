@@ -22,7 +22,7 @@ function Bar(props: { label: string; done: number; total: number }) {
 }
 
 /** Compact openspec + roadmap summary. The renderer only passes the project id; main resolves paths. */
-export function ProjectProgress(props: { projectId: string; refreshKey: unknown }) {
+export function ProjectProgress(props: { projectId: string; refreshToken: number }) {
   const [data, setData] = useState<Loaded | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
 
@@ -39,7 +39,7 @@ export function ProjectProgress(props: { projectId: string; refreshKey: unknown 
     return () => {
       cancelled = true
     }
-  }, [props.projectId, props.refreshKey])
+  }, [props.projectId, props.refreshToken])
 
   if (failure) return <p className="error">{failure}</p>
   if (data === null) return <p className="muted" role="status">Loading progress...</p>

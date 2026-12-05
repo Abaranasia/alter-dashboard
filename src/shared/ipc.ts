@@ -9,6 +9,7 @@ export const CHANNELS = {
   openFolder: 'projects:openFolder',
   openspec: 'projects:openspec',
   roadmap: 'projects:roadmap',
+  gitStatus: 'projects:gitStatus',
   terminalStart: 'terminal:start',
   terminalInput: 'terminal:input',
   terminalResize: 'terminal:resize',
@@ -47,6 +48,7 @@ export interface TerminalExitEvent {
 export interface AlterApi {
   getOverview(): Promise<OverviewResult>
   openFolder(projectId: string): Promise<SimpleResult>
+  getGitStatus(projectId: string): Promise<GitStatusResult>
   getOpenspec(projectId: string): Promise<OpenspecReadResult>
   getRoadmap(projectId: string): Promise<RoadmapReadResult>
   startTerminal(projectId: string, task?: string): Promise<StartResult>

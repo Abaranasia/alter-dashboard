@@ -1,0 +1,45 @@
+import { describe, expect, it } from 'vitest'
+import type { GitStatusResult } from '../src/core/git'
+import type { Project } from '../src/core/manifest'
+import type { OverviewResult } from '../src/shared/ipc'
+import { cardRefreshToken, replaceProjectGit } from '../src/shared/overview'
+
+const project = (id: string) => ({ id, name: id }) as unknown as Project
+const gitErr = (error: string): GitStatusResult => ({ ok: false, code: 'git-failed', error })
+
+const overview: OverviewResult = {
+  ok: true,
+  projects: [
+    { project: project('a'), git: gitErr('old-a') },
+    { project: project('b'), git: gitErr('old-b') }
+  ]
+}
+
+describe('replaceProjectGit', () => {
+  it('replaces only the matching project and keeps the others by reference', () => {
+    const next = replaceProjectGit(overview, 'b', gitErr('new-b'))
+    if (!next?.ok || !overview.ok) throw new Error('expected ok')
+    expect(next.projects[1]!.git).toEqual(gitErr('new-b'))
+    expect(next.projects[0]).toBe(overview.projects[0])
+    expect(overview.projects[1]!.git).toEqual(gitErr('old-b'))
+  })
+
+  it('returns the same value for unknown ids, errors and null', () => {
+    expect(replaceProjectGit(overview, 'zzz', gitErr('x'))).toBe(overview)
+    const failed: OverviewResult = { ok: false, error: 'boom' }
+    expect(replaceProjectGit(failed, 'a', gitErr('x'))).toBe(failed)
+    expect(replaceProjectGit(null, 'a', gitErr('x'))).toBeNull()
+  })
+})
+
+describe('cardRefreshToken', () => {
+  it('changes when either the global or the per-card counter is bumped', () => {
+    const base = cardRefreshToken(0, { a: 0 }, 'a')
+    expect(cardRefreshToken(1, { a: 0 }, 'a')).not.toBe(base)
+    expect(cardRefreshToken(0, { a: 1 }, 'a')).not.toBe(base)
+  })
+
+  it('ignores other cards and defaults to the global token', () => {
+    expect(cardRefreshToken(3, { b: 5 }, 'a')).toBe(3)
+  })
+})

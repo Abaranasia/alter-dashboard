@@ -19,7 +19,14 @@ button.primary:hover:not(:disabled) { background: #4c6ef5; }
 h1 { margin: 0; font-size: 20px; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 16px; }
 .card { background: #151922; border: 1px solid #232938; border-radius: 10px; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
-.card-head { display: flex; align-items: center; justify-content: space-between; }
+.card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.card-head-right { display: flex; align-items: center; gap: 8px; }
+.icon-btn { width: 28px; height: 28px; padding: 0; display: inline-flex; align-items: center; justify-content: center; line-height: 1; }
+.icon-btn:disabled { opacity: 0.6; cursor: progress; }
+.icon-btn .spin { display: inline-block; animation: spin 0.9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .icon-btn .spin { animation: none; } }
+.screenshots { margin: 0; }
 .card h2 { margin: 0; font-size: 18px; }
 .card h3 { margin: 0 0 4px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: #8890a4; }
 .badge { font-size: 11px; text-transform: uppercase; padding: 2px 8px; border-radius: 10px; background: #2c3240; }

@@ -8,7 +8,10 @@ function formatDate(iso: string): string {
 
 export function ProjectCard(props: {
   item: ProjectOverview
-  refreshKey: unknown
+  /** Bumped by the parent whenever this card's progress data should be re-read. */
+  refreshToken: number
+  refreshing: boolean
+  onRefresh: (projectId: string) => void
   onWork: (projectId: string) => void
   onOpenFolder: (projectId: string) => void
 }) {
@@ -17,8 +20,28 @@ export function ProjectCard(props: {
     <article className="card">
       <header className="card-head">
         <h2>{project.name}</h2>
-        <span className={`badge stage-${project.stage}`}>{project.stage}</span>
+        <div className="card-head-right">
+          <span className={`badge stage-${project.stage}`}>{project.stage}</span>
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label={`Refresh ${project.name}`}
+            title={`Refresh ${project.name}`}
+            disabled={props.refreshing}
+            aria-busy={props.refreshing}
+            onClick={() => props.onRefresh(project.id)}
+          >
+            <span className={props.refreshing ? 'spin' : undefined} aria-hidden="true">
+              {'↻'}
+            </span>
+          </button>
+        </div>
       </header>
+
+      <section className="screenshots" aria-label={`${project.name} screenshots`}>
+        <div className="placeholder">Screenshots coming soon</div>
+      </section>
+
       <div className="meta">
         {project.formats.join(' / ')} - {project.buildSystem}
       </div>
@@ -70,9 +93,7 @@ export function ProjectCard(props: {
         </section>
       )}
 
-      <ProjectProgress projectId={project.id} refreshKey={props.refreshKey} />
-
-      <div className="placeholder">Screenshots coming soon</div>
+      <ProjectProgress projectId={project.id} refreshToken={props.refreshToken} />
 
       <footer className="actions">
         <button className="primary" onClick={() => props.onWork(project.id)}>
