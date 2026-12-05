@@ -5,9 +5,12 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { readGitStatus, type GitRunner } from '../core/git'
+import { readOpenspec } from '../core/openspec'
+import { readRoadmap } from '../core/roadmap'
 import { loadManifest, type Project } from '../core/manifest'
-import { CHANNELS, type OverviewResult, type SimpleResult, type StartResult } from '../shared/ipc'
-import { inputPayload, killPayload, openFolderPayload, resizePayload, startPayload } from '../shared/schemas'
+import { CHANNELS, type OpenspecReadResult, type OverviewResult, type RoadmapReadResult, type SimpleResult, type StartResult } from '../shared/ipc'
+import { inputPayload, killPayload, openFolderPayload, projectReadPayload, resizePayload, startPayload } from '../shared/schemas'
+import { nodeFs } from './nodeFs'
 import { PtySessions } from './sessions'
 import { buildAgentPlan } from './terminalCommand'
 import { runPtySmoke } from './smoke'
@@ -65,6 +68,24 @@ function registerIpc(): void {
     if (!project) return { ok: false, error: 'unknown project' }
     const err = await shell.openPath(project.path)
     return err ? { ok: false, error: err } : { ok: true }
+  })
+
+  ipcMain.handle(CHANNELS.openspec, async (e, raw): Promise<OpenspecReadResult> => {
+    if (!trusted(e)) return { ok: false, error: 'untrusted sender' }
+    const parsed = projectReadPayload.safeParse(raw)
+    if (!parsed.success) return { ok: false, error: 'invalid payload' }
+    const project = await findProject(parsed.data.projectId)
+    if (!project) return { ok: false, error: 'unknown project' }
+    return readOpenspec(project.path, { fs: nodeFs })
+  })
+
+  ipcMain.handle(CHANNELS.roadmap, async (e, raw): Promise<RoadmapReadResult> => {
+    if (!trusted(e)) return { ok: false, error: 'untrusted sender' }
+    const parsed = projectReadPayload.safeParse(raw)
+    if (!parsed.success) return { ok: false, error: 'invalid payload' }
+    const project = await findProject(parsed.data.projectId)
+    if (!project) return { ok: false, error: 'unknown project' }
+    return readRoadmap(project.path, { fs: nodeFs })
   })
 
   ipcMain.handle(CHANNELS.terminalStart, async (e, raw): Promise<StartResult> => {

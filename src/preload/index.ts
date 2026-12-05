@@ -10,6 +10,8 @@ function subscribe<T>(channel: string, cb: (e: T) => void): () => void {
 const api: AlterApi = {
   getOverview: () => ipcRenderer.invoke(CHANNELS.overview),
   openFolder: (projectId) => ipcRenderer.invoke(CHANNELS.openFolder, { projectId }),
+  getOpenspec: (projectId) => ipcRenderer.invoke(CHANNELS.openspec, { projectId }),
+  getRoadmap: (projectId) => ipcRenderer.invoke(CHANNELS.roadmap, { projectId }),
   startTerminal: (projectId, task) => ipcRenderer.invoke(CHANNELS.terminalStart, { projectId, task }),
   sendInput: (sessionId, data) => ipcRenderer.send(CHANNELS.terminalInput, { sessionId, data }),
   resize: (sessionId, cols, rows) => ipcRenderer.send(CHANNELS.terminalResize, { sessionId, cols, rows }),

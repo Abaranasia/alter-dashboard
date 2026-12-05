@@ -22,7 +22,7 @@ Requirements at runtime: `git`, PowerShell and the `claude` CLI on `PATH`.
 ## Architecture (hexagonal)
 
 ```
-src/core/        pure TS, NO electron/node-pty imports. Manifest loader + git status reader. Fully unit tested.
+src/core/        pure TS, NO electron/node-pty imports. Manifest loader, git status reader, openspec + ROADMAP.md readers (via an injected `FsPort`). Fully unit tested.
 src/main/        Electron main: IPC handlers + adapters (pty sessions). Thin.
 src/preload/     contextBridge exposing a minimal typed API. contextIsolation on, nodeIntegration off.
 src/renderer/    React UI: overview grid of project cards, project detail/terminal tabs.
@@ -38,3 +38,12 @@ Core reaches git through an injected `GitRunner` port; the real adapter uses `ch
 - The shell command is a fixed PowerShell script (`-EncodedCommand`); the optional task reaches `claude` through an environment variable, never concatenated into a command line.
 - IPC payloads are validated with zod in main, senders are checked, the window is sandboxed, navigation/popups are blocked, and a strict CSP is set.
 - All pty sessions are killed on app quit.
+
+## Progress readers
+
+Two read-only readers in `src/core` feed the project cards. They take an injected `FsPort` (Node adapter: `src/main/nodeFs.ts`) and never throw.
+
+- `readOpenspec(projectPath)`: reads `openspec/` (active changes with task progress, archived count, specs).
+- `readRoadmap(projectPath)`: reads `ROADMAP.md` checklists (overall and per-section done/total).
+
+IPC channels `projects:openspec` and `projects:roadmap` (preload: `getOpenspec(projectId)`, `getRoadmap(projectId)`). The renderer sends only `{ projectId }`; main validates it with zod, checks the sender and resolves the path from the manifest.

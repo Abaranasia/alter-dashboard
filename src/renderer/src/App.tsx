@@ -91,6 +91,7 @@ export function App() {
                 <ProjectCard
                   key={item.project.id}
                   item={item}
+                  refreshKey={overview}
                   onWork={(id) => void work(id)}
                   onOpenFolder={(id) => void openFolder(id)}
                 />

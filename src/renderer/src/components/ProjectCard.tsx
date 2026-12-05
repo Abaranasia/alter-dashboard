@@ -1,4 +1,5 @@
 import type { ProjectOverview } from '../../../shared/ipc'
+import { ProjectProgress } from './ProjectProgress'
 
 function formatDate(iso: string): string {
   const d = new Date(iso)
@@ -7,6 +8,7 @@ function formatDate(iso: string): string {
 
 export function ProjectCard(props: {
   item: ProjectOverview
+  refreshKey: unknown
   onWork: (projectId: string) => void
   onOpenFolder: (projectId: string) => void
 }) {
@@ -68,7 +70,9 @@ export function ProjectCard(props: {
         </section>
       )}
 
-      <div className="placeholder">Screenshots and roadmap coming soon</div>
+      <ProjectProgress projectId={project.id} refreshKey={props.refreshKey} />
+
+      <div className="placeholder">Screenshots coming soon</div>
 
       <footer className="actions">
         <button className="primary" onClick={() => props.onWork(project.id)}>

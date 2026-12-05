@@ -9,6 +9,8 @@ export const startPayload = z.object({
   task: z.string().min(1).max(8000).optional()
 })
 export const openFolderPayload = z.object({ projectId: projectIdSchema })
+/** Read-only project queries: the renderer supplies only the id; main resolves the path. */
+export const projectReadPayload = z.object({ projectId: projectIdSchema }).strict()
 export const inputPayload = z.object({ sessionId: sessionIdSchema, data: z.string().max(1_000_000) })
 export const resizePayload = z.object({
   sessionId: sessionIdSchema,
