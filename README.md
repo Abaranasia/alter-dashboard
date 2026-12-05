@@ -67,6 +67,17 @@ Link policy and launch-time checks:
 - Limit: this is a check-then-use guard. A file swapped in the instant between the final check and the operating system starting the process cannot be excluded from user-space.
 - Roadmap and OpenSpec file reads (`ROADMAP.md`, `tasks.md`, ...) refuse symbolic links and non-regular files and reject files larger than 1 MB; the card then shows an error (roadmap) or no task progress (OpenSpec) instead of failing.
 
+## Automatic screenshots
+
+When you click **Launch standalone**, main captures that app's window and shows it at the top of the card (fixed 16:10 box, `object-fit: contain`, tooltip with the capture date). Each launch overwrites the project's previous screenshot.
+
+- How: `spawnDetached` returns the child's pid. A fixed PowerShell script (run with `execFile`, no shell; the pid is passed in the `ALTER_CAPTURE_PID` environment variable and re-validated) polls `Get-Process -Id <pid>` for up to 20 s until it has a main window and returns its HWND. Main then asks Electron `desktopCapturer` for window sources and keeps only the one whose id is exactly `window:<HWND>:<n>`. After a 1.5 s settle delay it retries a few times if the window is not listed yet or the image is blank (transparent or all black).
+- Storage: `<userData>/screenshots/<projectId>.png` (written only by main, atomically; the path is built by a tested helper that rejects anything but manifest ids, Windows device names and traversal). The image is downscaled to at most 640 px wide. Capture time is the file's modification time.
+- IPC: `projects:screenshot` `{ projectId }` (strict, sender-checked) returns a `data:` URL; `screenshot:updated` `{ projectId }` tells the card to re-fetch. The renderer never sends a path, title or pid. The existing CSP already allows `img-src data:`.
+- Privacy: only the window of the process just spawned is kept; thumbnails of all other windows are discarded immediately and never stored or sent.
+- Safety: the launch never waits for or fails because of the capture; at most one capture per project runs at a time (a repeated launch during a capture does not start another); quitting cancels a pending capture.
+- Limits: minimized windows cannot be captured; GPU/overlay/layered windows may render differently or blank; capture happens only for launches made from the dashboard; apps that start through a launcher process (the spawned pid exits or never owns the window) are not captured, and the old screenshot is kept. Failures are silent: the previous screenshot stays.
+
 ## Build standalone
 
 A project with a `build` block in `plugins.yaml` gets a **Build standalone** button on its card (shown as a primary button when no standalone build exists, as a secondary **Rebuild** when one does). It opens a terminal tab titled `Build <name>` that runs the build so you can watch the output; the shell stays open and ends with `=== BUILD SUCCEEDED ===` or `=== BUILD FAILED ===`.

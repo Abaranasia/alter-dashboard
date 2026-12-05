@@ -2,6 +2,7 @@ import type { GitStatusResult } from '../core/git'
 import type { Project } from '../core/manifest'
 import type { OpenspecResult } from '../core/openspec'
 import type { RoadmapResult } from '../core/roadmap'
+import type { ScreenshotResult as CoreScreenshotResult } from '../core/screenshot'
 import type { StandaloneResult } from '../core/standaloneBuild'
 
 /** Allowlisted IPC channels. Anything else is rejected by the preload bridge. */
@@ -13,6 +14,7 @@ export const CHANNELS = {
   gitStatus: 'projects:gitStatus',
   standaloneBuild: 'projects:standaloneBuild',
   launchStandalone: 'projects:launchStandalone',
+  screenshot: 'projects:screenshot',
   terminalStartBuild: 'terminal:startBuild',
   terminalStart: 'terminal:start',
   terminalInput: 'terminal:input',
@@ -20,7 +22,8 @@ export const CHANNELS = {
   terminalKill: 'terminal:kill',
   terminalData: 'terminal:data',
   terminalExit: 'terminal:exit',
-  buildFinished: 'build:finished'
+  buildFinished: 'build:finished',
+  screenshotUpdated: 'screenshot:updated'
 } as const
 
 /** Manifest project as the renderer sees it: no build block (commands never leave main). */
@@ -51,6 +54,13 @@ export function toStandaloneBuildResult(r: StandaloneResult): StandaloneBuildRes
 export type StartResult =
   | { ok: true; sessionId: string; projectId: string; title: string }
   | { ok: false; error: string }
+/** Stored screenshot of the project's standalone as a data: URL (the file path never leaves main). */
+export type ScreenshotResult = CoreScreenshotResult
+/** Sent when a capture finished or failed; the card re-fetches. Carries only the id. */
+export interface ScreenshotUpdatedEvent {
+  projectId: string
+}
+
 export type SimpleResult = { ok: true } | { ok: false; error: string }
 
 export interface TerminalDataEvent {
@@ -76,6 +86,7 @@ export interface AlterApi {
   getRoadmap(projectId: string): Promise<RoadmapReadResult>
   getStandaloneBuild(projectId: string): Promise<StandaloneBuildResult>
   launchStandalone(projectId: string): Promise<SimpleResult>
+  getScreenshot(projectId: string): Promise<ScreenshotResult>
   startTerminal(projectId: string, task?: string): Promise<StartResult>
   /** Runs the manifest-defined build in a new terminal session; only the id is sent. */
   startBuild(projectId: string): Promise<StartResult>
@@ -85,4 +96,5 @@ export interface AlterApi {
   onTerminalData(cb: (e: TerminalDataEvent) => void): () => void
   onTerminalExit(cb: (e: TerminalExitEvent) => void): () => void
   onBuildFinished(cb: (e: BuildFinishedEvent) => void): () => void
+  onScreenshotUpdated(cb: (e: ScreenshotUpdatedEvent) => void): () => void
 }

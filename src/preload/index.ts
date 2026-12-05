@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import { CHANNELS, type AlterApi, type BuildFinishedEvent, type TerminalDataEvent, type TerminalExitEvent } from '../shared/ipc'
+import { CHANNELS, type AlterApi, type BuildFinishedEvent, type ScreenshotUpdatedEvent, type TerminalDataEvent, type TerminalExitEvent } from '../shared/ipc'
 
 function subscribe<T>(channel: string, cb: (e: T) => void): () => void {
   const listener = (_: unknown, payload: T): void => cb(payload)
@@ -15,6 +15,7 @@ const api: AlterApi = {
   getRoadmap: (projectId) => ipcRenderer.invoke(CHANNELS.roadmap, { projectId }),
   getStandaloneBuild: (projectId) => ipcRenderer.invoke(CHANNELS.standaloneBuild, { projectId }),
   launchStandalone: (projectId) => ipcRenderer.invoke(CHANNELS.launchStandalone, { projectId }),
+  getScreenshot: (projectId) => ipcRenderer.invoke(CHANNELS.screenshot, { projectId }),
   startTerminal: (projectId, task) => ipcRenderer.invoke(CHANNELS.terminalStart, { projectId, task }),
   startBuild: (projectId) => ipcRenderer.invoke(CHANNELS.terminalStartBuild, { projectId }),
   sendInput: (sessionId, data) => ipcRenderer.send(CHANNELS.terminalInput, { sessionId, data }),
@@ -22,7 +23,8 @@ const api: AlterApi = {
   kill: (sessionId) => ipcRenderer.send(CHANNELS.terminalKill, { sessionId }),
   onTerminalData: (cb) => subscribe<TerminalDataEvent>(CHANNELS.terminalData, cb),
   onTerminalExit: (cb) => subscribe<TerminalExitEvent>(CHANNELS.terminalExit, cb),
-  onBuildFinished: (cb) => subscribe<BuildFinishedEvent>(CHANNELS.buildFinished, cb)
+  onBuildFinished: (cb) => subscribe<BuildFinishedEvent>(CHANNELS.buildFinished, cb),
+  onScreenshotUpdated: (cb) => subscribe<ScreenshotUpdatedEvent>(CHANNELS.screenshotUpdated, cb)
 }
 
 contextBridge.exposeInMainWorld('alter', api)

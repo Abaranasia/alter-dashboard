@@ -27,6 +27,9 @@ h1 { margin: 0; font-size: 20px; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .icon-btn .spin { animation: none; } }
 .screenshots { margin: 0; }
+.shot-box { aspect-ratio: 16 / 10; width: 100%; background: #0d1016; border: 1px solid #232938; border-radius: 8px; overflow: hidden; display: flex; align-items: center; justify-content: center; }
+.shot-img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.shot-empty { padding: 12px; text-align: center; color: #5b6377; font-size: 12px; }
 .card h2 { margin: 0; font-size: 18px; }
 .card h3 { margin: 0 0 4px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: #8890a4; }
 .badge { font-size: 11px; text-transform: uppercase; padding: 2px 8px; border-radius: 10px; background: #2c3240; }

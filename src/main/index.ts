@@ -10,6 +10,7 @@ import { readRoadmap } from '../core/roadmap'
 import { findLatestStandalone, launchLatestStandalone } from '../core/standaloneBuild'
 import { loadManifest, type Project } from '../core/manifest'
 import { CHANNELS, toStandaloneBuildResult, type StandaloneBuildResult, type OpenspecReadResult, type OverviewResult, type RoadmapReadResult, type SimpleResult, type StartResult } from '../shared/ipc'
+import type { ScreenshotResult } from '../shared/ipc'
 import type { GitStatusResult } from '../core/git'
 import { toProjectOverview } from '../shared/overview'
 import { inputPayload, killPayload, openFolderPayload, projectReadPayload, resizePayload, startPayload } from '../shared/schemas'
@@ -21,6 +22,8 @@ import { shouldTeardownOnNavigation } from './rendererLifecycle'
 import { buildBuildPlan, checkBuildTarget, isInside } from './buildCommand'
 import { buildAgentPlan } from './terminalCommand'
 import { runPtySmoke } from './smoke'
+import { CaptureGate, runScreenshotCapture } from '../core/screenshot'
+import { CAPTURE_OPTIONS, readScreenshot, realCaptureDeps } from './screenshotCapture'
 
 const execFileAsync = promisify(execFile)
 
@@ -44,6 +47,10 @@ async function findProject(id: string): Promise<Project | null> {
 
 let mainWindow: BrowserWindow | null = null
 const builds = new BuildGuard()
+const captures = new CaptureGate()
+/** Aborted on quit so a pending capture stops (kills its PowerShell helper). */
+const captureAbort = new AbortController()
+const screenshotDir = (): string => join(app.getPath('userData'), 'screenshots')
 /** Main-frame document navigations started so far; the first one is the initial load. */
 let documentsStarted = 0
 /** Sends to the renderer unless the window is gone (ptys may emit while the window is closing). */
@@ -140,7 +147,33 @@ function registerIpc(): void {
   handleProjectRead<SimpleResult>(
     CHANNELS.launchStandalone,
     (error) => ({ ok: false, error }),
-    (project) => launchLatestStandalone(project.path, { fs: nodeFs, spawn: spawnDetached, isInside })
+    async (project) => {
+      const r = await launchLatestStandalone(project.path, { fs: nodeFs, spawn: spawnDetached, isInside })
+      if (!r.ok) return r
+      // Fire-and-forget: capture never blocks or fails the launch. Only the pid we just spawned is used.
+      const pid = r.pid
+      if (pid !== undefined && !captureAbort.signal.aborted) {
+        captures.tryRun(project.id, async () => {
+          await runScreenshotCapture(
+            project.id,
+            pid,
+            realCaptureDeps({
+              dir: screenshotDir(),
+              signal: captureAbort.signal,
+              notify: (projectId) => sendToRenderer(CHANNELS.screenshotUpdated, { projectId })
+            }),
+            CAPTURE_OPTIONS
+          )
+        })
+      }
+      return { ok: true }
+    }
+  )
+
+  handleProjectRead<ScreenshotResult>(
+    CHANNELS.screenshot,
+    (error) => ({ ok: false, error }),
+    (project) => readScreenshot(screenshotDir(), project.id)
   )
 
   ipcMain.handle(CHANNELS.terminalStart, async (e, raw): Promise<StartResult> => {
@@ -254,7 +287,10 @@ if (process.env['ALTER_PTY_SMOKE'] === '1') {
       if (BrowserWindow.getAllWindows().length === 0) createWindow()
     })
   })
-  app.on('before-quit', endAllSessions)
+  app.on('before-quit', () => {
+    captureAbort.abort()
+    endAllSessions()
+  })
   app.on('window-all-closed', () => {
     endAllSessions()
     app.quit()

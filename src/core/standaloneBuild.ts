@@ -5,11 +5,11 @@ export type StandaloneResult =
   | { ok: true; present: true; exePath: string; builtAt: string; config: string }
   | { ok: false; error: string }
 
-/** Spawns a detached process; resolves once it started or failed to start. Must not throw. */
 /** Lexical containment check (main passes the same `isInside` that guards terminal:startBuild). */
 export type InsidePort = (root: string, target: string) => boolean
 
-export type SpawnPort = (exePath: string, cwd: string) => Promise<{ ok: true } | { ok: false; error: string }>
+/** Spawns a detached process; resolves once it started (with its pid) or failed to start. Must not throw. */
+export type SpawnPort = (exePath: string, cwd: string) => Promise<{ ok: true; pid?: number } | { ok: false; error: string }>
 
 /**
  * Deepest supported layout is Projucer/VS: <root>/VisualStudio20xx/x64/<Config>/Standalone Plugin
@@ -216,7 +216,7 @@ async function verifyBeforeLaunch(projectPath: string, best: Candidate, deps: { 
 export async function launchLatestStandalone(
   projectPath: string,
   deps: { fs: FsPort; spawn: SpawnPort; isInside: InsidePort }
-): Promise<{ ok: true } | { ok: false; error: string }> {
+): Promise<{ ok: true; pid?: number } | { ok: false; error: string }> {
   let best: Candidate | null
   try {
     best = await scanBest(projectPath, deps.fs, {})

@@ -1,4 +1,5 @@
 import type { ProjectOverview, SimpleResult } from '../../../shared/ipc'
+import { ProjectScreenshot } from './ProjectScreenshot'
 import { ProjectProgress } from './ProjectProgress'
 import { StandaloneBuild } from './StandaloneBuild'
 
@@ -44,9 +45,7 @@ export function ProjectCard(props: {
         </div>
       </header>
 
-      <section className="screenshots" aria-label={`${project.name} screenshots`}>
-        <div className="placeholder">Screenshots coming soon</div>
-      </section>
+      <ProjectScreenshot projectId={project.id} projectName={project.name} refreshToken={props.refreshToken} />
 
       <div className="meta">
         {project.formats.join(' / ')} - {project.buildSystem}

@@ -275,6 +275,13 @@ describe('launchLatestStandalone', () => {
     expect(spawn).toHaveBeenCalledWith(f, `${P}/Builds/VisualStudio2026/x64/Release/Standalone Plugin`)
   })
 
+  it('passes the spawned pid through to the caller', async () => {
+    const f = VS('Release')
+    const spawn = vi.fn<SpawnPort>(async () => ({ ok: true, pid: 4242 }))
+    const r = await launchLatestStandalone(P, { fs: fakeFs({ [f]: 'x' }), spawn, isInside: inside })
+    expect(r).toEqual({ ok: true, pid: 4242 })
+  })
+
   it('computes cwd for backslash paths', async () => {
     const spawn = vi.fn<SpawnPort>(async () => ({ ok: true }))
     const f = 'H:/p/Builds/VisualStudio2026/x64/Release/Standalone Plugin/A.exe'
