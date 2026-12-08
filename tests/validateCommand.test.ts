@@ -17,10 +17,19 @@ describe('buildValidatePlan', () => {
     })
   })
 
-  it('omits the pluginval var when not configured and drops stale managed vars', () => {
-    const plan = buildValidatePlan('H:\\p\\X.vst3', undefined, { [VALIDATE_ENV.pluginval]: 'stale', [VALIDATE_ENV.target]: 'stale' })
-    expect(plan.env[VALIDATE_ENV.pluginval]).toBeUndefined()
-    expect(plan.env[VALIDATE_ENV.target]).toBe('H:\\p\\X.vst3')
+  it('always sets the resolved pluginval path and overrides stale managed vars', () => {
+    const plan = buildValidatePlan('H:\p\X.vst3', 'C:\pv\pluginval.exe', {
+      [VALIDATE_ENV.pluginval]: 'stale',
+      [VALIDATE_ENV.target]: 'stale'
+    })
+    expect(plan.env[VALIDATE_ENV.pluginval]).toBe('C:\pv\pluginval.exe')
+    expect(plan.env[VALIDATE_ENV.target]).toBe('H:\p\X.vst3')
+  })
+
+  it('script no longer resolves pluginval itself: no PATH lookup, defensive FAILED path if the file vanished', () => {
+    expect(VALIDATE_SCRIPT).not.toContain('Get-Command')
+    expect(VALIDATE_SCRIPT).toContain('Test-Path -LiteralPath $exe -PathType Leaf')
+    expect(VALIDATE_SCRIPT).toContain('throw')
   })
 
   it('script is static: never contains caller values and uses an args array', () => {

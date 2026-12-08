@@ -24,6 +24,8 @@ import { shouldTeardownOnNavigation } from './rendererLifecycle'
 import { buildBuildPlan, checkBuildTarget, isInside } from './buildCommand'
 import { buildAgentPlan } from './terminalCommand'
 import { buildValidatePlan } from './validateCommand'
+import { locatePluginval } from '../core/pluginvalLocator'
+import { nodeLocatorPorts } from './pluginvalPorts'
 import { VALIDATE_MARKERS } from './buildCompletion'
 import { runPtySmoke } from './smoke'
 import { CaptureGate, runScreenshotCapture } from '../core/screenshot'
@@ -255,12 +257,13 @@ function registerIpc(): void {
     if (!project) return { ok: false, error: 'unknown project' }
     if (!existsSync(project.path)) return { ok: false, error: `Path does not exist: ${project.path}` }
     if (builds.isRunning(project.id)) return { ok: false, error: `A build is running for ${project.name}; wait for it to finish.` }
-    const pluginval = project.validate?.pluginval
-    if (pluginval !== undefined && !existsSync(pluginval)) return { ok: false, error: `pluginval not found: ${pluginval}` }
+    // Resolve pluginval before anything is spawned: a missing tool is a clear error here, not a failed tab.
+    const pluginval = await locatePluginval(project.validate?.pluginval, nodeLocatorPorts(app.getAppPath(), process.env))
+    if (!pluginval.ok) return { ok: false, error: pluginval.error }
     const plugin = await resolveVst3ForValidation(project.path, { fs: nodeFs, isInside })
     if (!plugin.ok) return plugin
     try {
-      const plan = buildValidatePlan(plugin.pluginPath, pluginval, process.env)
+      const plan = buildValidatePlan(plugin.pluginPath, pluginval.path, process.env)
       const started = await validations.tryStart(project.id, () => sessions.start(plan, project.path))
       if (!started.ok) return { ok: false, error: `A validation is already running for ${project.name}.` }
       return { ok: true, sessionId: started.sessionId, projectId: project.id, title: `Validate ${project.name}` }

@@ -115,6 +115,20 @@ validate:                                  # optional block
   pluginval: C:\tools\pluginval.exe        # optional absolute path; default: `pluginval` on PATH
 ```
 
+- **Finding pluginval.** Main resolves the executable before opening any tab; the first hit wins and every candidate must be an existing regular file (links/junctions are rejected):
+  1. `validate.pluginval` in `plugins.yaml`. If it is set but the file is missing, validation fails with an error naming that path (it does not fall through).
+  2. `PLUGINVAL_PATH` from the process environment, then from a `.env` file next to `plugins.yaml`. It must be an absolute path; if set but unusable, the error names the source and the path.
+  3. A `pluginval` executable on `PATH` (Windows: `.exe`, `.cmd`, `.bat`, in `PATHEXT` order).
+  4. Standard Windows folders: `%ProgramFiles%\pluginval\pluginval.exe`, `%ProgramFiles(x86)%\pluginval\pluginval.exe`, `%LOCALAPPDATA%\Programs\pluginval\pluginval.exe`.
+
+  If nothing is found, the card shows an error listing what was checked and how to fix it (set `validate.pluginval`, set `PLUGINVAL_PATH` in a `.env`, or add pluginval to `PATH`; releases: https://github.com/Tracktion/pluginval/releases), and no terminal tab is started. `.env` is git-ignored; create it yourself, for example:
+
+  ```
+  # .env (next to plugins.yaml)
+  PLUGINVAL_PATH=C:\tools\pluginval\pluginval.exe
+  ```
+
+  The `.env` format is minimal: `KEY=VALUE` lines, `#` comments, optional surrounding quotes, no escapes and no variable expansion; only `PLUGINVAL_PATH` is read.
 - The `.vst3` is found with the same scan as the standalone (build folders, depth/directory budget, links never followed): `<build dir>/**/<Name>_artefacts/<Config>/VST3/*.vst3` (CMake) and `Builds/VisualStudio*/<arch>/<Config>/VST3/*.vst3` (Projucer). Both single-file plugins and bundle directories are supported; the bundle folder is passed to pluginval as is. Limitation: for a bundle, "newest" uses the bundle folder's own modification time, which may not change when only the binary inside is rebuilt.
-- Command: `pluginval --strictness-level 5 --validate <plugin>` (flags from pluginval's documented CLI), as a fixed PowerShell script; the plugin path and the pluginval path reach it only through `ALTER_VALIDATE_TARGET` / `ALTER_PLUGINVAL`. Exit code 0 prints the PASSED marker, anything else (or a missing pluginval) the FAILED marker; the marker is detected like the build one and announced as `build:finished` `{sessionId, ok}`.
+- Command: `pluginval --strictness-level 5 --validate <plugin>` (flags from pluginval's documented CLI), as a fixed PowerShell script; the plugin path and the pluginval path reach it only through `ALTER_VALIDATE_TARGET` / `ALTER_PLUGINVAL`. Exit code 0 prints the PASSED marker, anything else (or a pluginval that vanished after resolution) the FAILED marker; the marker is detected like the build one and announced as `build:finished` `{sessionId, ok}`.
 - One validation per project at a time; a validation and a build of the same project never run together. Before spawning, main re-checks the plugin is still the discovered one (exists, not a link, same mtime, real path inside the project). The renderer sends just `{projectId}` and never receives the `validate` block.
