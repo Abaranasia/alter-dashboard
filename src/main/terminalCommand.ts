@@ -13,12 +13,20 @@ export const TASK_ENV = 'ALTER_TASK'
 
 // Fixed script (no interpolation). Windows PowerShell 5.1 mangles embedded
 // double quotes when passing args to native commands, so escape them there.
+// Without a task the latest conversation of the folder is resumed. `claude --continue`
+// exits with code 1 within about a second ("No conversation found to continue") when there
+// is nothing to resume; only that quick failure falls back to a plain `claude`, so a normal
+// exit of a resumed session (code 0) or a long session never launches a second agent.
 const SCRIPT = [
   '$t = $env:ALTER_TASK',
   'if ($t) {',
   "  if ($PSVersionTable.PSVersion.Major -lt 7) { $t = $t -replace '\"', '\\\"' }",
   '  claude $t',
-  '} else { claude }'
+  '} else {',
+  '  $sw = [System.Diagnostics.Stopwatch]::StartNew()',
+  '  claude --continue',
+  '  if ($LASTEXITCODE -ne 0 -and $sw.Elapsed.TotalSeconds -lt 10) { claude }',
+  '}'
 ].join('\n')
 
 export function encodePowerShell(script: string): string {
