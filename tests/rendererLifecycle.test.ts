@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { shouldTeardownOnNavigation } from '../src/main/rendererLifecycle'
 import { BuildGuard, teardownSessions } from '../src/main/buildGuard'
-import { BUILD_MARKERS } from '../src/main/buildCompletion'
+import { BUILD_MARKERS, VALIDATE_MARKERS } from '../src/main/buildCompletion'
 
 const nav = (o: Partial<Parameters<typeof shouldTeardownOnNavigation>[0]> = {}) =>
   shouldTeardownOnNavigation({ isMainFrame: true, isSameDocument: false, documentsStarted: 1, ...o })
@@ -65,5 +65,18 @@ describe('BuildGuard + teardownSessions', () => {
     const fn = vi.fn(() => 'b2')
     expect(await g.tryStart('p', fn)).toEqual({ ok: false })
     expect(fn).not.toHaveBeenCalled()
+  })
+})
+
+describe('BuildGuard with validation markers', () => {
+  it('uses its own markers and ignores the build markers', async () => {
+    const g = new BuildGuard(VALIDATE_MARKERS)
+    await g.tryStart('p', () => 'v1')
+    expect(g.feed('v1', `${BUILD_MARKERS.succeeded}
+`)).toBeNull()
+    expect(g.isRunning('p')).toBe(true)
+    expect(g.feed('v1', `${VALIDATE_MARKERS.failed}
+`)).toEqual({ ok: false })
+    expect(g.isRunning('p')).toBe(false)
   })
 })

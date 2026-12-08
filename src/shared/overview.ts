@@ -2,9 +2,9 @@ import type { GitStatusResult } from '../core/git'
 import type { Project } from '../core/manifest'
 import type { OverviewResult, ProjectOverview } from './ipc'
 
-/** Renderer-facing overview entry: the build block stays in main, only a boolean crosses IPC. */
+/** Renderer-facing overview entry: the build and validate blocks stay in main, only a boolean crosses IPC. */
 export function toProjectOverview(project: Project, git: GitStatusResult): ProjectOverview {
-  const { build, ...rest } = project
+  const { build, validate: _validate, ...rest } = project
   return { project: rest, git, canBuild: build !== undefined }
 }
 

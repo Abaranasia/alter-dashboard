@@ -40,6 +40,7 @@ Core reaches git through an injected `GitRunner` port; the real adapter uses `ch
 - The shell command is a fixed PowerShell script (`-EncodedCommand`); the optional task reaches `claude` through an environment variable, never concatenated into a command line.
 - IPC payloads are validated with zod in main, senders are checked, the window is sandboxed, navigation/popups are blocked, and a strict CSP is set.
 - `terminal:startBuild` takes only `{projectId}` (strict). The command comes exclusively from the project's `build` block in `plugins.yaml`; see [Build standalone](#build-standalone).
+- `terminal:startValidate` takes only `{projectId}` (strict). Main finds the newest built `.vst3` itself and runs a fixed pluginval script; see [Validate plugin](#validate-plugin).
 - All pty sessions are killed on app quit.
 
 ## Progress readers
@@ -104,3 +105,16 @@ Security model:
 - `file` must be relative: absolute paths, drive letters, UNC paths, `..` segments and empty values are rejected at manifest load. Before launching, main checks that the file exists and still lies inside the project root after resolving symlinks/junctions. The working directory is the project root.
 
 Limitation: the "Latest build" date is read when the card loads, so it does not update by itself when the build finishes. Click the card's refresh button afterwards to re-read it.
+
+## Validate plugin
+
+Each card has a **Validate plugin** button that runs [pluginval](https://github.com/Tracktion/pluginval) on the project's newest built `.vst3`. It opens a terminal tab titled `Validate <name>` (kept open afterwards) that ends with `=== VALIDATION PASSED ===` or `=== VALIDATION FAILED ===`, and the card shows a **pass** / **fail** badge for the newest finished run of this session (the badge is lost when the tab is closed or the window reloads). The button is disabled when no built `.vst3` exists, while a validation runs, and while a build of the same project runs.
+
+```yaml
+validate:                                  # optional block
+  pluginval: C:\tools\pluginval.exe        # optional absolute path; default: `pluginval` on PATH
+```
+
+- The `.vst3` is found with the same scan as the standalone (build folders, depth/directory budget, links never followed): `<build dir>/**/<Name>_artefacts/<Config>/VST3/*.vst3` (CMake) and `Builds/VisualStudio*/<arch>/<Config>/VST3/*.vst3` (Projucer). Both single-file plugins and bundle directories are supported; the bundle folder is passed to pluginval as is. Limitation: for a bundle, "newest" uses the bundle folder's own modification time, which may not change when only the binary inside is rebuilt.
+- Command: `pluginval --strictness-level 5 --validate <plugin>` (flags from pluginval's documented CLI), as a fixed PowerShell script; the plugin path and the pluginval path reach it only through `ALTER_VALIDATE_TARGET` / `ALTER_PLUGINVAL`. Exit code 0 prints the PASSED marker, anything else (or a missing pluginval) the FAILED marker; the marker is detected like the build one and announced as `build:finished` `{sessionId, ok}`.
+- One validation per project at a time; a validation and a build of the same project never run together. Before spawning, main re-checks the plugin is still the discovered one (exists, not a link, same mtime, real path inside the project). The renderer sends just `{projectId}` and never receives the `validate` block.

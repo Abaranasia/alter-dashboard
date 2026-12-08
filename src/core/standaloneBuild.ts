@@ -16,17 +16,17 @@ export type SpawnPort = (exePath: string, cwd: string) => Promise<{ ok: true; pi
  * (listing <Config> is depth 4; Projucer GUI apps use .../<Config>/App at the same position) and nested CMake: <root>/<sub...>/<Name>_artefacts/<Config>/Standalone
  * (e.g. build/Source/plugin/X_artefacts/Release, depth 5). 9 leaves generous slack for monorepo-style nesting.
  */
-const MAX_DEPTH = 9
+export const MAX_DEPTH = 9
 /** Total directories listed per scan (excluding the project root and the standalone folders themselves). */
-const DEFAULT_MAX_DIRS = 2000
+export const DEFAULT_MAX_DIRS = 2000
 /** Max concurrent listDir/stat calls per scan. */
-const DEFAULT_CONCURRENCY = 8
+export const DEFAULT_CONCURRENCY = 8
 /**
  * Top-level project folders that may contain build output: any name starting with "build"
  * (Builds, build, build64, buildRelease, build-x, ...), plus cmake-build* (CLion) and out.
  */
-const BUILD_ROOT = /^(build.*|cmake-build.*|out)$/i
-const SKIP_DIR = /^(CMakeFiles|_deps|node_modules|\.git)$|\.dir$/i
+export const BUILD_ROOT = /^(build.*|cmake-build.*|out)$/i
+export const SKIP_DIR = /^(CMakeFiles|_deps|node_modules|\.git)$|\.dir$/i
 
 /**
  * Helper executables (installers, redistributables, crash handlers) are matched on the whole filename
@@ -48,7 +48,8 @@ const HELPER_STEM = [
   /^crash(?:pad)?[-_ ]?(?:handler|report(?:er)?)$/
 ]
 
-interface Candidate {
+export interface Candidate {
+  /** Absolute path of the found artefact (an .exe, or a .vst3 file/bundle). */
   exePath: string
   mtimeMs: number
   config: string
@@ -84,9 +85,9 @@ export function createLimiter(max: number): <T>(task: () => Promise<T>) => Promi
   }
 }
 
-type Limit = ReturnType<typeof createLimiter>
+export type Limit = ReturnType<typeof createLimiter>
 
-async function safeList(fs: FsPort, limit: Limit, dir: string) {
+export async function safeList(fs: FsPort, limit: Limit, dir: string) {
   try {
     return await limit(() => fs.listDir(dir))
   } catch {
@@ -112,12 +113,12 @@ async function collectExes(fs: FsPort, limit: Limit, dir: string, config: string
   )
 }
 
-interface Level {
+export interface Level {
   dir: string
   trail: string[]
 }
 
-const byName = (a: { name: string }, b: { name: string }): number => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
+export const byName = (a: { name: string }, b: { name: string }): number => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
 
 /**
  * Breadth-first walk of the build roots looking for standalone output folders:
@@ -127,7 +128,25 @@ const byName = (a: { name: string }, b: { name: string }): number => (a.name < b
  * Levels and siblings are processed in sorted order, so which directories fit in the budget never
  * depends on I/O completion order.
  */
-async function walk(fs: FsPort, limit: Limit, roots: Level[], maxDirs: number, out: Candidate[]): Promise<void> {
+export interface WalkContext {
+  /** Folder directly below a `<Name>_artefacts` directory. */
+  underArtefacts: boolean
+  /** Projucer config folder (depth 4 below the build root, under a VisualStudio* folder). */
+  underProjucerConfig: boolean
+}
+
+/** Which child directories are output folders to scan for artefacts (instead of being descended into). */
+export interface LeafKind {
+  isLeaf(name: string, ctx: WalkContext): boolean
+  collect(fs: FsPort, limit: Limit, dir: string, config: string, out: Candidate[]): Promise<void>
+}
+
+const STANDALONE_KIND: LeafKind = {
+  isLeaf: (name, ctx) => name === 'Standalone Plugin' || (name === 'Standalone' && ctx.underArtefacts) || (name === 'App' && ctx.underProjucerConfig),
+  collect: collectExes
+}
+
+export async function walk(fs: FsPort, limit: Limit, roots: Level[], maxDirs: number, out: Candidate[], kind: LeafKind = STANDALONE_KIND): Promise<void> {
   let budget = maxDirs
   let level = roots
   for (let depth = 1; depth <= MAX_DEPTH && level.length > 0 && budget > 0; depth++) {
@@ -143,8 +162,8 @@ async function walk(fs: FsPort, limit: Limit, roots: Level[], maxDirs: number, o
       const underProjucerConfig = l.trail.length === 4 && /^VisualStudio/i.test(l.trail[1]!)
       for (const e of listings[i]!.filter((x) => x.isDirectory && !x.isSymbolicLink && !SKIP_DIR.test(x.name)).sort(byName)) {
         const child = joinPath(l.dir, e.name)
-        if (e.name === 'Standalone Plugin' || (e.name === 'Standalone' && underArtefacts) || (e.name === 'App' && underProjucerConfig)) {
-          exeScans.push(collectExes(fs, limit, child, config, out))
+        if (kind.isLeaf(e.name, { underArtefacts, underProjucerConfig })) {
+          exeScans.push(kind.collect(fs, limit, child, config, out))
         } else {
           next.push({ dir: child, trail: [...l.trail, e.name] })
         }
@@ -155,14 +174,14 @@ async function walk(fs: FsPort, limit: Limit, roots: Level[], maxDirs: number, o
   }
 }
 
-async function scanBest(projectPath: string, fs: FsPort, opts: ScanOptions): Promise<Candidate | null> {
+export async function scanBest(projectPath: string, fs: FsPort, opts: ScanOptions, kind: LeafKind = STANDALONE_KIND): Promise<Candidate | null> {
   const limit = createLimiter(Math.max(1, opts.concurrency ?? DEFAULT_CONCURRENCY))
   const found: Candidate[] = []
   const roots = (await safeList(fs, limit, projectPath))
     .filter((e) => e.isDirectory && !e.isSymbolicLink && BUILD_ROOT.test(e.name))
     .sort(byName)
     .map((r) => ({ dir: joinPath(projectPath, r.name), trail: [r.name] }))
-  await walk(fs, limit, roots, opts.maxDirs ?? DEFAULT_MAX_DIRS, found)
+  await walk(fs, limit, roots, opts.maxDirs ?? DEFAULT_MAX_DIRS, found, kind)
   if (found.length === 0) return null
   found.sort((a, b) => b.mtimeMs - a.mtimeMs || (a.exePath < b.exePath ? -1 : a.exePath > b.exePath ? 1 : 0))
   return found[0]!

@@ -155,6 +155,34 @@ describe('build block', () => {
   })
 })
 
+describe('validate block', () => {
+  const withValidate = (block: string): string =>
+    valid.replace('    buildSystem: jucer\n', `    buildSystem: jucer\n    validate:\n${block}\n`)
+  const validateOf = (block: string) => {
+    const r = parseManifest(withValidate(block))
+    return r.ok ? r.manifest.projects[0]!.validate : r
+  }
+
+  it('is optional', () => {
+    const r = parseManifest(valid)
+    expect(r.ok && r.manifest.projects[0]!.validate).toBeUndefined()
+  })
+
+  it('accepts an absolute pluginval path (Windows or POSIX) or an empty block', () => {
+    expect(validateOf("      pluginval: 'C:\\tools\\pluginval.exe'")).toEqual({ pluginval: 'C:\\tools\\pluginval.exe' })
+    expect(validateOf('      pluginval: /usr/local/bin/pluginval')).toEqual({ pluginval: '/usr/local/bin/pluginval' })
+    expect(validateOf('      {}')).toEqual({})
+  })
+
+  it.each([
+    ['relative path', '      pluginval: tools/pluginval.exe'],
+    ['bare command', '      pluginval: pluginval'],
+    ['unknown key', '      pluginval: /bin/pv\n      strictness: 10']
+  ])('rejects %s', (_n, block) => {
+    expect(parseManifest(withValidate(block)).ok).toBe(false)
+  })
+})
+
 describe('repository plugins.yaml', () => {
   it('is a valid manifest', () => {
     const r = parseManifest(readFileSync(new URL('../plugins.yaml', import.meta.url), 'utf8'))
