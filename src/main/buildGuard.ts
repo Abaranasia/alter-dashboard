@@ -1,4 +1,4 @@
-import { BuildCompletionDetector, type BuildCompletion } from './buildCompletion'
+import { BUILD_MARKERS, BuildCompletionDetector, type BuildCompletion, type CompletionMarkers } from './buildCompletion'
 import { BuildTracker, type TryStartResult } from './buildTracker'
 
 /**
@@ -9,6 +9,9 @@ export class BuildGuard {
   private readonly tracker = new BuildTracker()
   private readonly detectors = new Map<string, BuildCompletionDetector>()
 
+  /** Builds use the build markers; validations use a sibling guard with VALIDATE_MARKERS. */
+  constructor(private readonly markers: CompletionMarkers = BUILD_MARKERS) {}
+
   isRunning(projectId: string): boolean {
     return this.tracker.isRunning(projectId)
   }
@@ -16,7 +19,7 @@ export class BuildGuard {
   tryStart(projectId: string, startFn: () => string | Promise<string>): Promise<TryStartResult> {
     return this.tracker.tryStart(projectId, async () => {
       const id = await startFn()
-      this.detectors.set(id, new BuildCompletionDetector())
+      this.detectors.set(id, new BuildCompletionDetector(this.markers))
       return id
     })
   }

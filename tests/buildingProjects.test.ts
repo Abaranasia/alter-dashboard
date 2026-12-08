@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildingProjectIds, terminalStore, type Session } from '../src/renderer/src/terminalStore'
+import { buildingProjectIds, terminalStore, validatingProjectIds, validationResults, type Session } from '../src/renderer/src/terminalStore'
 import type { AlterApi, BuildFinishedEvent } from '../src/shared/ipc'
 
 const s = (over: Partial<Session>): Session => ({
@@ -64,5 +64,57 @@ describe('terminalStore build:finished handling', () => {
     expect(unsubscribed).toBe(true)
     terminalStore.remove('b1')
     terminalStore.remove('b2')
+  })
+})
+
+describe('validation state', () => {
+  const v = (over: Partial<Session>): Session => s({ kind: 'validate', ...over })
+
+  it('validatingProjectIds counts live unfinished validate sessions only', () => {
+    expect(
+      validatingProjectIds([
+        v({ id: '1', projectId: 'a' }),
+        v({ id: '2', projectId: 'b', buildDone: { ok: true } }),
+        v({ id: '3', projectId: 'c', exited: true }),
+        s({ id: '4', projectId: 'd', kind: 'build' })
+      ])
+    ).toEqual(new Set(['a']))
+  })
+
+  it('validate sessions never count as builds', () => {
+    expect(buildingProjectIds([v({ projectId: 'a' })]).size).toBe(0)
+  })
+
+  it('validationResults gives the newest finished verdict per project', () => {
+    const r = validationResults([
+      v({ id: '1', projectId: 'a', buildDone: { ok: false } }),
+      v({ id: '2', projectId: 'a', buildDone: { ok: true } }),
+      v({ id: '3', projectId: 'b', buildDone: { ok: false } }),
+      v({ id: '4', projectId: 'c' }),
+      s({ id: '5', projectId: 'd', kind: 'build', buildDone: { ok: true } })
+    ])
+    expect(r).toEqual(new Map([['a', true], ['b', false]]))
+  })
+
+  it('build:finished marks validate sessions too', () => {
+    let fire: ((e: BuildFinishedEvent) => void) | undefined
+    const api = {
+      onTerminalData: () => () => {},
+      onTerminalExit: () => () => {},
+      onBuildFinished: (cb: (e: BuildFinishedEvent) => void) => {
+        fire = cb
+        return () => {}
+      }
+    } as unknown as AlterApi
+    const detach = terminalStore.attach(api)
+    terminalStore.add({ id: 'v1', projectId: 'a', title: 'Validate a', kind: 'validate' })
+    terminalStore.add({ id: 'g1', projectId: 'a', title: 'agent', kind: 'agent' })
+    fire?.({ sessionId: 'v1', ok: true })
+    fire?.({ sessionId: 'g1', ok: true })
+    expect(terminalStore.get('v1')?.buildDone).toEqual({ ok: true })
+    expect(terminalStore.get('g1')?.buildDone).toBeUndefined()
+    detach()
+    terminalStore.remove('v1')
+    terminalStore.remove('g1')
   })
 })

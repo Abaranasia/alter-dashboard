@@ -39,6 +39,8 @@ h1 { margin: 0; font-size: 20px; }
 .stage-beta { background: #1c3d5a; color: #9fd3ff; }
 .stage-released { background: #1d4d2b; color: #9fe5b2; }
 .stage-idea { background: #3a2a52; color: #d4b8ff; }
+.badge-pass { background: #1d4d2b; color: #9fe5b2; }
+.badge-fail { background: #5a1f1f; color: #ffa8a8; }
 .meta, .muted { color: #8890a4; font-size: 13px; }
 .git { display: grid; grid-template-columns: 90px 1fr; gap: 4px 8px; margin: 0; font-size: 13px; }
 .git dt { color: #8890a4; }

@@ -4,7 +4,7 @@ import { createGeneration } from '../../shared/generation'
 import { cardRefreshToken, replaceProjectGit } from '../../shared/overview'
 import { ProjectCard } from './components/ProjectCard'
 import { TerminalView } from './components/TerminalView'
-import { buildingProjectIds, terminalStore } from './terminalStore'
+import { buildingProjectIds, terminalStore, validatingProjectIds, validationResults } from './terminalStore'
 
 const OVERVIEW = 'overview'
 
@@ -21,6 +21,8 @@ export function App() {
   const cardGens = useRef(new Map<string, ReturnType<typeof createGeneration>>())
   const sessions = useSyncExternalStore(terminalStore.subscribe, terminalStore.getSnapshot)
   const building = buildingProjectIds(sessions)
+  const validating = validatingProjectIds(sessions)
+  const verdicts = validationResults(sessions)
 
   const refresh = useCallback(async () => {
     const gen = globalGen.current.next()
@@ -100,6 +102,15 @@ export function App() {
     return { ok: true }
   }
 
+  /** Opens the pluginval terminal like the build one; the card shows any failure itself. */
+  const validate = async (projectId: string): Promise<SimpleResult> => {
+    const r = await window.alter.startValidate(projectId)
+    if (!r.ok) return r
+    terminalStore.add({ id: r.sessionId, projectId: r.projectId, title: r.title, kind: 'validate' })
+    setTab(r.sessionId)
+    return { ok: true }
+  }
+
   const openFolder = async (projectId: string): Promise<void> => {
     const r = await window.alter.openFolder(projectId)
     if (!r.ok) setNotice(r.error)
@@ -167,6 +178,9 @@ export function App() {
                   onWork={(id) => void work(id)}
                   building={building.has(item.project.id)}
                   onBuild={build}
+                  validating={validating.has(item.project.id)}
+                  validationResult={verdicts.get(item.project.id) ?? null}
+                  onValidate={validate}
                   onOpenFolder={(id) => void openFolder(id)}
                 />
               ))}
