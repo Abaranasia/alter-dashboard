@@ -50,7 +50,7 @@ code { background: #0b0d11; padding: 1px 5px; border-radius: 4px; }
 .error { color: #ff8787; font-size: 13px; white-space: pre-wrap; }
 .placeholder { border: 1px dashed #2c3240; border-radius: 8px; padding: 18px; text-align: center; color: #5b6377; font-size: 12px; }
 .actions { display: flex; gap: 8px; margin-top: auto; }
-.terminal-host { position: absolute; inset: 0; padding: 8px; background: #0b0d11; }
+.terminal-host { position: absolute; inset: 0; padding: 8px; background: #0b0d11; overflow: hidden; }
 
 .progress { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
 .progress h3 { margin: 6px 0 0; }
