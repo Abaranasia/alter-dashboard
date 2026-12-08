@@ -5,6 +5,8 @@
 #   tool: msbuild | cmake
 #   file: path RELATIVE to the project root (msbuild: the .sln; cmake: an already configured build dir)
 #   config: letters only, default Release;  target: optional ([A-Za-z0-9_.-]+)
+# root (optional): absolute plugins folder where the "+" agent terminal starts.
+#   Defaults to the common parent folder of all project paths.
 projects:
   - id: berlin
     name: Berlin

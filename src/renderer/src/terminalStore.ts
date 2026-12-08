@@ -2,10 +2,11 @@ import type { AlterApi } from '../../shared/ipc'
 
 export interface Session {
   id: string
-  projectId: string
+  /** Null for the root agent session, which belongs to the plugins folder rather than a project. */
+  projectId: string | null
   title: string
-  /** 'build' sessions run the manifest build and block further builds for the project. */
-  kind: 'agent' | 'build'
+  /** 'build' sessions run the manifest build and block further builds for the project; 'root' runs the agent in the plugins folder. */
+  kind: 'agent' | 'build' | 'root'
   exited: boolean
   exitCode?: number
   /** Set when a build terminal printed its final marker; the terminal itself stays open. */
@@ -16,7 +17,10 @@ export interface Session {
 
 /** Projects with a build still running (terminal open, not exited, final marker not yet seen). */
 export function buildingProjectIds(sessions: readonly Session[]): ReadonlySet<string> {
-  return new Set(sessions.filter((s) => s.kind === 'build' && !s.exited && !s.buildDone).map((s) => s.projectId))
+  const ids = sessions
+    .filter((s) => s.kind === 'build' && !s.exited && !s.buildDone)
+    .flatMap((s) => (s.projectId === null ? [] : [s.projectId]))
+  return new Set(ids)
 }
 
 type Listener = () => void

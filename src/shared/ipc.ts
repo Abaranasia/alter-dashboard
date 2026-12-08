@@ -17,6 +17,7 @@ export const CHANNELS = {
   screenshot: 'projects:screenshot',
   terminalStartBuild: 'terminal:startBuild',
   terminalStart: 'terminal:start',
+  terminalStartRoot: 'terminal:startRoot',
   terminalInput: 'terminal:input',
   terminalResize: 'terminal:resize',
   terminalKill: 'terminal:kill',
@@ -54,6 +55,8 @@ export function toStandaloneBuildResult(r: StandaloneResult): StandaloneBuildRes
 export type StartResult =
   | { ok: true; sessionId: string; projectId: string; title: string }
   | { ok: false; error: string }
+/** Root agent session: no project, and the folder it runs in never leaves main. */
+export type StartRootResult = { ok: true; sessionId: string; title: string } | { ok: false; error: string }
 /** Stored screenshot of the project's standalone as a data: URL (the file path never leaves main). */
 export type ScreenshotResult = CoreScreenshotResult
 /** Sent when a capture finished or failed; the card re-fetches. Carries only the id. */
@@ -88,6 +91,8 @@ export interface AlterApi {
   launchStandalone(projectId: string): Promise<SimpleResult>
   getScreenshot(projectId: string): Promise<ScreenshotResult>
   startTerminal(projectId: string, task?: string): Promise<StartResult>
+  /** Opens the agent in the plugins folder; no arguments, main resolves the folder. */
+  startRootTerminal(): Promise<StartRootResult>
   /** Runs the manifest-defined build in a new terminal session; only the id is sent. */
   startBuild(projectId: string): Promise<StartResult>
   sendInput(sessionId: string, data: string): void

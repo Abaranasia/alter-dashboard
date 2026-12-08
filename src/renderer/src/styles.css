@@ -11,6 +11,8 @@ button.primary:hover:not(:disabled) { background: #4c6ef5; }
 .tab { display: inline-flex; align-items: center; background: #151922; border: 1px solid #1d212a; border-bottom: none; border-radius: 6px 6px 0 0; padding: 0; color: #9aa1b2; }
 .tab.active { background: #0f1115; color: #fff; border-color: #2c3240; }
 .tab button, button.tab { background: transparent; border: none; border-radius: 0; padding: 6px 12px; color: inherit; }
+.tab-add { background: transparent; border: none; border-radius: 6px 6px 0 0; padding: 6px 12px; color: #9aa1b2; }
+.tab-add:hover { color: #fff; background: #151922; }
 .tab-close { padding: 6px 8px !important; opacity: 0.6; }
 .tab-close:hover { opacity: 1; color: #ff6b6b; }
 .notice { background: #4a1f24; color: #ffc9c9; padding: 8px 16px; cursor: pointer; }

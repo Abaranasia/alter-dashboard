@@ -27,6 +27,9 @@ describe('buildingProjectIds', () => {
   it('ignores agent sessions', () => {
     expect(buildingProjectIds([s({ kind: 'agent' })]).size).toBe(0)
   })
+  it('ignores root agent sessions, which belong to no project', () => {
+    expect(buildingProjectIds([s({ projectId: null, kind: 'root' })]).size).toBe(0)
+  })
   it('a closed (removed) build session no longer counts', () => {
     expect(buildingProjectIds([]).size).toBe(0)
   })

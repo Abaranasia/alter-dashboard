@@ -79,6 +79,18 @@ export function App() {
     setTab(r.sessionId)
   }
 
+  /** Opens the agent in the plugins folder; main resolves the folder, the renderer sends nothing. */
+  const openRootAgent = async (): Promise<void> => {
+    setNotice(null)
+    const r = await window.alter.startRootTerminal()
+    if (!r.ok) {
+      setNotice(r.error)
+      return
+    }
+    terminalStore.add({ id: r.sessionId, projectId: null, title: r.title, kind: 'root' })
+    setTab(r.sessionId)
+  }
+
   /** Opens the build terminal like "Work with agent"; the card shows any failure itself. */
   const build = async (projectId: string): Promise<SimpleResult> => {
     const r = await window.alter.startBuild(projectId)
@@ -116,6 +128,14 @@ export function App() {
             </button>
           </span>
         ))}
+        <button
+          className="tab-add"
+          title="New agent terminal in the plugins folder"
+          aria-label="New agent terminal in the plugins folder"
+          onClick={() => void openRootAgent()}
+        >
+          +
+        </button>
       </nav>
 
       {notice && (

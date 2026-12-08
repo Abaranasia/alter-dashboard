@@ -17,6 +17,7 @@ const api: AlterApi = {
   launchStandalone: (projectId) => ipcRenderer.invoke(CHANNELS.launchStandalone, { projectId }),
   getScreenshot: (projectId) => ipcRenderer.invoke(CHANNELS.screenshot, { projectId }),
   startTerminal: (projectId, task) => ipcRenderer.invoke(CHANNELS.terminalStart, { projectId, task }),
+  startRootTerminal: () => ipcRenderer.invoke(CHANNELS.terminalStartRoot),
   startBuild: (projectId) => ipcRenderer.invoke(CHANNELS.terminalStartBuild, { projectId }),
   sendInput: (sessionId, data) => ipcRenderer.send(CHANNELS.terminalInput, { sessionId, data }),
   resize: (sessionId, cols, rows) => ipcRenderer.send(CHANNELS.terminalResize, { sessionId, cols, rows }),

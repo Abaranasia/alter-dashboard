@@ -8,8 +8,9 @@ import { readGitStatus, type GitRunner } from '../core/git'
 import { readOpenspec } from '../core/openspec'
 import { readRoadmap } from '../core/roadmap'
 import { findLatestStandalone, launchLatestStandalone } from '../core/standaloneBuild'
+import { resolvePluginsRoot } from '../core/pluginsRoot'
 import { loadManifest, type Project } from '../core/manifest'
-import { CHANNELS, toStandaloneBuildResult, type StandaloneBuildResult, type OpenspecReadResult, type OverviewResult, type RoadmapReadResult, type SimpleResult, type StartResult } from '../shared/ipc'
+import { CHANNELS, toStandaloneBuildResult, type StandaloneBuildResult, type OpenspecReadResult, type OverviewResult, type RoadmapReadResult, type SimpleResult, type StartResult, type StartRootResult } from '../shared/ipc'
 import type { ScreenshotResult } from '../shared/ipc'
 import type { GitStatusResult } from '../core/git'
 import { toProjectOverview } from '../shared/overview'
@@ -187,6 +188,22 @@ function registerIpc(): void {
       const plan = buildAgentPlan(parsed.data.task, process.env)
       const sessionId = sessions.start(plan, project.path)
       return { ok: true, sessionId, projectId: project.id, title: project.name }
+    } catch (err) {
+      return { ok: false, error: `Failed to start terminal: ${(err as Error).message}` }
+    }
+  })
+
+  // Root agent: no renderer input at all; the cwd is the plugins folder resolved from the manifest.
+  ipcMain.handle(CHANNELS.terminalStartRoot, async (e): Promise<StartRootResult> => {
+    if (!trusted(e)) return { ok: false, error: 'untrusted sender' }
+    const m = await loadProjects()
+    if (!m.ok) return { ok: false, error: m.error }
+    const root = resolvePluginsRoot(m.manifest)
+    if (!root.ok) return root
+    if (!existsSync(root.root)) return { ok: false, error: `Path does not exist: ${root.root}` }
+    try {
+      const sessionId = sessions.start(buildAgentPlan(undefined, process.env), root.root)
+      return { ok: true, sessionId, title: 'Plugins agent' }
     } catch (err) {
       return { ok: false, error: `Failed to start terminal: ${(err as Error).message}` }
     }

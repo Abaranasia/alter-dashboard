@@ -54,8 +54,10 @@ const projectSchema = z.object({
   build: buildSchema.optional()
 })
 
+const absolutePath = z.string().refine((p) => isWin32Absolute(p) || isPosixAbsolute(p), 'path must be absolute')
+
 const manifestSchema = z
-  .object({ projects: z.array(projectSchema) })
+  .object({ root: absolutePath.optional(), projects: z.array(projectSchema) })
   .superRefine((m, ctx) => {
     const seen = new Set<string>()
     m.projects.forEach((p, i) => {
