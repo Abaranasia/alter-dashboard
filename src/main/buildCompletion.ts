@@ -4,6 +4,17 @@ export const BUILD_MARKERS = {
   failed: '=== BUILD FAILED ==='
 } as const
 
+/** Final lines printed by the validate script in validateCommand.ts (same detector, different markers). */
+export const VALIDATE_MARKERS = {
+  succeeded: '=== VALIDATION PASSED ===',
+  failed: '=== VALIDATION FAILED ==='
+} as const
+
+export interface CompletionMarkers {
+  readonly succeeded: string
+  readonly failed: string
+}
+
 export type BuildCompletion = { ok: boolean }
 
 /** Maximum characters kept from an unterminated line. */
@@ -27,6 +38,8 @@ export class BuildCompletionDetector {
   private skipLine = false
   private done = false
 
+  constructor(private readonly markers: CompletionMarkers = BUILD_MARKERS) {}
+
   /** Current retained characters (for tests and memory bounds). */
   get bufferedLength(): number {
     return this.partial.length
@@ -42,10 +55,10 @@ export class BuildCompletionDetector {
         continue
       }
       const text = line.trim()
-      if (text === BUILD_MARKERS.succeeded || text === BUILD_MARKERS.failed) {
+      if (text === this.markers.succeeded || text === this.markers.failed) {
         this.done = true
         this.partial = ''
-        return { ok: text === BUILD_MARKERS.succeeded }
+        return { ok: text === this.markers.succeeded }
       }
     }
     if (this.partial.length > MAX_BUFFER) {

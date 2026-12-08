@@ -42,6 +42,11 @@ const buildSchema = z
 
 export type BuildSpec = z.infer<typeof buildSchema>
 
+const absolutePath = z.string().refine((p) => isWin32Absolute(p) || isPosixAbsolute(p), 'path must be absolute')
+
+/** Optional plugin validation settings; pluginval defaults to the one found on PATH. */
+const validateSchema = z.object({ pluginval: absolutePath.optional() }).strict()
+
 const projectSchema = z.object({
   id: z.string().regex(/^[a-z0-9][a-z0-9-]*$/, 'must be lowercase letters, digits or dashes'),
   name: z.string().min(1),
@@ -51,10 +56,9 @@ const projectSchema = z.object({
   stage: z.enum(STAGES),
   formats: z.array(z.string().min(1)).min(1),
   buildSystem: z.enum(BUILD_SYSTEMS),
-  build: buildSchema.optional()
+  build: buildSchema.optional(),
+  validate: validateSchema.optional()
 })
-
-const absolutePath = z.string().refine((p) => isWin32Absolute(p) || isPosixAbsolute(p), 'path must be absolute')
 
 const manifestSchema = z
   .object({ root: absolutePath.optional(), projects: z.array(projectSchema) })

@@ -2,6 +2,7 @@ import type { ProjectOverview, SimpleResult } from '../../../shared/ipc'
 import { ProjectScreenshot } from './ProjectScreenshot'
 import { ProjectProgress } from './ProjectProgress'
 import { StandaloneBuild } from './StandaloneBuild'
+import { PluginValidation } from './PluginValidation'
 
 function formatDate(iso: string): string {
   const d = new Date(iso)
@@ -21,6 +22,11 @@ export function ProjectCard(props: {
   /** True while a build is in progress for this project (cleared when it finishes, exits or its tab closes). */
   building: boolean
   onBuild: (projectId: string) => Promise<SimpleResult>
+  /** True while a pluginval run is in progress for this project. */
+  validating: boolean
+  /** Newest finished validation verdict (true = passed); null when none finished in this session. */
+  validationResult: boolean | null
+  onValidate: (projectId: string) => Promise<SimpleResult>
 }) {
   const { project, git, canBuild } = props.item
   return (
@@ -120,6 +126,16 @@ export function ProjectCard(props: {
         canBuild={canBuild}
         building={props.building}
         onBuild={props.onBuild}
+      />
+
+      <PluginValidation
+        projectId={project.id}
+        projectName={project.name}
+        refreshToken={props.refreshToken}
+        building={props.building}
+        validating={props.validating}
+        result={props.validationResult}
+        onValidate={props.onValidate}
       />
     </article>
   )

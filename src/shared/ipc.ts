@@ -4,6 +4,7 @@ import type { OpenspecResult } from '../core/openspec'
 import type { RoadmapResult } from '../core/roadmap'
 import type { ScreenshotResult as CoreScreenshotResult } from '../core/screenshot'
 import type { StandaloneResult } from '../core/standaloneBuild'
+import type { Vst3Result } from '../core/vst3Build'
 
 /** Allowlisted IPC channels. Anything else is rejected by the preload bridge. */
 export const CHANNELS = {
@@ -14,8 +15,10 @@ export const CHANNELS = {
   gitStatus: 'projects:gitStatus',
   standaloneBuild: 'projects:standaloneBuild',
   launchStandalone: 'projects:launchStandalone',
+  pluginBuild: 'projects:pluginBuild',
   screenshot: 'projects:screenshot',
   terminalStartBuild: 'terminal:startBuild',
+  terminalStartValidate: 'terminal:startValidate',
   terminalStart: 'terminal:start',
   terminalStartRoot: 'terminal:startRoot',
   terminalInput: 'terminal:input',
@@ -27,8 +30,8 @@ export const CHANNELS = {
   screenshotUpdated: 'screenshot:updated'
 } as const
 
-/** Manifest project as the renderer sees it: no build block (commands never leave main). */
-export type PublicProject = Omit<Project, 'build'>
+/** Manifest project as the renderer sees it: no build/validate blocks (commands and tool paths never leave main). */
+export type PublicProject = Omit<Project, 'build' | 'validate'>
 export interface ProjectOverview {
   project: PublicProject
   git: GitStatusResult
@@ -49,6 +52,12 @@ export type StandaloneBuildResult =
   | { ok: true; present: true; builtAt: string; config: string }
   | { ok: false; error: string }
 export function toStandaloneBuildResult(r: StandaloneResult): StandaloneBuildResult {
+  return r.ok && r.present ? { ok: true, present: true, builtAt: r.builtAt, config: r.config } : r
+}
+
+/** Display-only info about the newest built .vst3: its path never leaves the main process. */
+export type PluginBuildResult = StandaloneBuildResult
+export function toPluginBuildResult(r: Vst3Result): PluginBuildResult {
   return r.ok && r.present ? { ok: true, present: true, builtAt: r.builtAt, config: r.config } : r
 }
 
@@ -74,7 +83,7 @@ export interface TerminalExitEvent {
   sessionId: string
   exitCode: number
 }
-/** Sent once when a build terminal prints its final marker line. No paths or output text. */
+/** Sent once when a build or validate terminal prints its final marker line. No paths or output text. */
 export interface BuildFinishedEvent {
   sessionId: string
   ok: boolean
@@ -89,12 +98,15 @@ export interface AlterApi {
   getRoadmap(projectId: string): Promise<RoadmapReadResult>
   getStandaloneBuild(projectId: string): Promise<StandaloneBuildResult>
   launchStandalone(projectId: string): Promise<SimpleResult>
+  getPluginBuild(projectId: string): Promise<PluginBuildResult>
   getScreenshot(projectId: string): Promise<ScreenshotResult>
   startTerminal(projectId: string, task?: string): Promise<StartResult>
   /** Opens the agent in the plugins folder; no arguments, main resolves the folder. */
   startRootTerminal(): Promise<StartRootResult>
   /** Runs the manifest-defined build in a new terminal session; only the id is sent. */
   startBuild(projectId: string): Promise<StartResult>
+  /** Runs pluginval on the newest built .vst3 in a new terminal session; only the id is sent. */
+  startValidate(projectId: string): Promise<StartResult>
   sendInput(sessionId: string, data: string): void
   resize(sessionId: string, cols: number, rows: number): void
   kill(sessionId: string): void
