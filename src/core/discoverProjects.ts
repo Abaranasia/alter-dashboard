@@ -140,8 +140,10 @@ function addWithDocument(text: string, entries: object[]): string {
 
 /**
  * Finds project folders under the plugins root that plugins.yaml does not list and appends minimal entries
- * (stage idea, formats VST3, inferred buildSystem, no build block). The YAML Document API keeps the user's
- * comments and formatting; existing entries are never touched.
+ * (stage idea, formats VST3, inferred buildSystem, no build block). Existing entries are never touched. When
+ * `projects` is a non-empty block list the new items are spliced in as text, so everything already in the file
+ * stays byte for byte; for an empty or flow-style `projects` the YAML Document API is used instead, which keeps
+ * comments but may normalise spacing.
  */
 export async function discoverProjects(manifestText: string, fs: FsPort): Promise<DiscoverResult> {
   const parsed = parseManifest(manifestText)
