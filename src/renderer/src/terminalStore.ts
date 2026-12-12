@@ -48,6 +48,27 @@ export function normalizeTabTitle(raw: string): string | null {
   return t === '' ? null : t
 }
 
+/**
+ * One-shot guard for an inline rename: the first commit or cancel wins, so Esc followed by the
+ * input's blur (or Enter followed by blur) can never apply the typed value afterwards.
+ */
+export function createRenameGuard(apply: (value: string) => void): {
+  commit: (value: string) => void
+  cancel: () => void
+} {
+  let settled = false
+  return {
+    commit: (value) => {
+      if (settled) return
+      settled = true
+      apply(value)
+    },
+    cancel: () => {
+      settled = true
+    }
+  }
+}
+
 type Listener = () => void
 
 /** Module-level store so output arriving before a tab is visible is not lost. */

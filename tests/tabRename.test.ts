@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { normalizeTabTitle, terminalStore } from '../src/renderer/src/terminalStore'
+import { createRenameGuard, normalizeTabTitle, terminalStore } from '../src/renderer/src/terminalStore'
 
 describe('normalizeTabTitle', () => {
   it('trims surrounding whitespace', () => {
@@ -33,5 +33,29 @@ describe('terminalStore.rename', () => {
   })
   it('ignores unknown session ids', () => {
     expect(() => terminalStore.rename('missing', 'x')).not.toThrow()
+  })
+})
+
+describe('createRenameGuard', () => {
+  it('commits the value once', () => {
+    const seen: string[] = []
+    const g = createRenameGuard((v) => seen.push(v))
+    g.commit('a')
+    g.commit('b')
+    expect(seen).toEqual(['a'])
+  })
+  it('ignores a blur commit that follows a cancel', () => {
+    const seen: string[] = []
+    const g = createRenameGuard((v) => seen.push(v))
+    g.cancel()
+    g.commit('typed')
+    expect(seen).toEqual([])
+  })
+  it('ignores a cancel that follows a commit', () => {
+    const seen: string[] = []
+    const g = createRenameGuard((v) => seen.push(v))
+    g.commit('a')
+    g.cancel()
+    expect(seen).toEqual(['a'])
   })
 })
