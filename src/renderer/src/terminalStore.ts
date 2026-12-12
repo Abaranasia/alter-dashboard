@@ -40,6 +40,35 @@ export function validationResults(sessions: readonly Session[]): ReadonlyMap<str
   return results
 }
 
+const MAX_TAB_TITLE = 60
+
+/** Trimmed, length-capped tab title, or null when the input is blank. */
+export function normalizeTabTitle(raw: string): string | null {
+  const t = raw.trim().slice(0, MAX_TAB_TITLE).trim()
+  return t === '' ? null : t
+}
+
+/**
+ * One-shot guard for an inline rename: the first commit or cancel wins, so Esc followed by the
+ * input's blur (or Enter followed by blur) can never apply the typed value afterwards.
+ */
+export function createRenameGuard(apply: (value: string) => void): {
+  commit: (value: string) => void
+  cancel: () => void
+} {
+  let settled = false
+  return {
+    commit: (value) => {
+      if (settled) return
+      settled = true
+      apply(value)
+    },
+    cancel: () => {
+      settled = true
+    }
+  }
+}
+
 type Listener = () => void
 
 /** Module-level store so output arriving before a tab is visible is not lost. */
@@ -86,6 +115,15 @@ class TerminalStore {
   remove(id: string): void {
     this.sessions = this.sessions.filter((s) => s.id !== id)
     this.dataListeners.delete(id)
+    this.emit()
+  }
+
+  /** Renames a session's tab; blank titles and unknown ids are ignored. */
+  rename(id: string, title: string): void {
+    const next = normalizeTabTitle(title)
+    const s = this.sessions.find((x) => x.id === id)
+    if (!s || next === null || next === s.title) return
+    s.title = next
     this.emit()
   }
 

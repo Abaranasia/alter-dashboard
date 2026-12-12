@@ -4,7 +4,7 @@ import { createGeneration } from '../../shared/generation'
 import { cardRefreshToken, replaceProjectGit } from '../../shared/overview'
 import { ProjectCard } from './components/ProjectCard'
 import { TerminalView } from './components/TerminalView'
-import { buildingProjectIds, terminalStore, validatingProjectIds, validationResults } from './terminalStore'
+import { buildingProjectIds, createRenameGuard, terminalStore, validatingProjectIds, validationResults } from './terminalStore'
 
 const OVERVIEW = 'overview'
 
@@ -12,6 +12,8 @@ export function App() {
   const [overview, setOverview] = useState<OverviewResult | null>(null)
   const [loading, setLoading] = useState(false)
   const [tab, setTab] = useState<string>(OVERVIEW)
+  const [renaming, setRenaming] = useState<string | null>(null)
+  const renameGuard = useRef<ReturnType<typeof createRenameGuard> | null>(null)
   const [globalToken, setGlobalToken] = useState(0)
   const [cardTokens, setCardTokens] = useState<Record<string, number>>({})
   const [refreshing, setRefreshing] = useState<ReadonlySet<string>>(new Set())
@@ -116,6 +118,22 @@ export function App() {
     if (!r.ok) setNotice(r.error)
   }
 
+  const startRename = (id: string): void => {
+    renameGuard.current = createRenameGuard((value) => terminalStore.rename(id, value))
+    setTab(id)
+    setRenaming(id)
+  }
+
+  const finishRename = (value: string): void => {
+    renameGuard.current?.commit(value)
+    setRenaming(null)
+  }
+
+  const cancelRename = (): void => {
+    renameGuard.current?.cancel()
+    setRenaming(null)
+  }
+
   const close = (id: string): void => {
     window.alter.kill(id)
     terminalStore.remove(id)
@@ -130,10 +148,31 @@ export function App() {
         </button>
         {sessions.map((s) => (
           <span key={s.id} className={tab === s.id ? 'tab active' : 'tab'}>
-            <button className="tab-label" onClick={() => setTab(s.id)}>
-              {s.title}
-              {s.exited ? ` (exited ${s.exitCode ?? ''})` : ''}
-            </button>
+            {renaming === s.id ? (
+              <input
+                className="tab-rename"
+                aria-label="Tab name"
+                autoFocus
+                defaultValue={s.title}
+                maxLength={60}
+                onFocus={(e) => e.currentTarget.select()}
+                onBlur={(e) => finishRename(e.currentTarget.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') finishRename(e.currentTarget.value)
+                  else if (e.key === 'Escape') cancelRename()
+                }}
+              />
+            ) : (
+              <button
+                className="tab-label"
+                title="Double-click to rename"
+                onClick={() => setTab(s.id)}
+                onDoubleClick={() => startRename(s.id)}
+              >
+                {s.title}
+                {s.exited ? ` (exited ${s.exitCode ?? ''})` : ''}
+              </button>
+            )}
             <button className="tab-close" title="Close and kill session" onClick={() => close(s.id)}>
               x
             </button>
