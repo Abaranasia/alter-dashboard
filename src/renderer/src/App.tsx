@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { OverviewResult, SimpleResult } from '../../shared/ipc'
+import { applyDiscoveryNotice, discoveryMessage } from '../../shared/discoveryNotice'
 import { createGeneration } from '../../shared/generation'
 import { cardRefreshToken, replaceProjectGit } from '../../shared/overview'
 import { ProjectCard } from './components/ProjectCard'
@@ -19,6 +20,8 @@ export function App() {
   const [refreshing, setRefreshing] = useState<ReadonlySet<string>>(new Set())
   const [notice, setNotice] = useState<string | null>(null)
   const [cardErrors, setCardErrors] = useState<Record<string, string>>({})
+  /** The discovery notice currently on screen, so a later empty refresh can clear it without touching other notices. */
+  const discoveryShown = useRef<string | null>(null)
   const globalGen = useRef(createGeneration())
   const cardGens = useRef(new Map<string, ReturnType<typeof createGeneration>>())
   const sessions = useSyncExternalStore(terminalStore.subscribe, terminalStore.getSnapshot)
@@ -38,10 +41,11 @@ export function App() {
         // Projects were added even if a newer refresh superseded this one, so report them before the guard.
         if (found.ok) onDiscovered?.(found.added)
         if (!globalGen.current.isCurrent(gen)) return
-        if (!found.ok) setNotice(found.error)
-        else if (found.added.length > 0) {
-          setNotice(`Added ${found.added.length} new project${found.added.length === 1 ? '' : 's'}: ${found.added.map((p) => p.name).join(', ')}`)
-        }
+        const message = discoveryMessage(found)
+        // Capture the previous message first: the updater may run twice and must not depend on the ref changing.
+        const previous = discoveryShown.current
+        discoveryShown.current = message
+        setNotice((current) => applyDiscoveryNotice(current, previous, message).notice)
       } catch {
         // Discovery is best effort.
       }
