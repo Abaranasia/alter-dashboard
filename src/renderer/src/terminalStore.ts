@@ -17,15 +17,25 @@ export interface Session {
   chunks: string[]
 }
 
+/** Other root ('+') tabs that are still running and unnamed: any of them could have scaffolded a new project. */
+export function countOtherLiveRootTabs(
+  sessions: readonly Pick<Session, 'id' | 'kind' | 'exited' | 'renamed'>[],
+  sessionId: string
+): number {
+  return sessions.filter((s) => s.id !== sessionId && s.kind === 'root' && !s.exited && !s.renamed).length
+}
+
 /**
  * Title for a root ('+') tab after discovery: the new project's name when exactly one project
- * was added and the tab was never renamed; null when the tab should keep its title.
+ * was added, the tab was never renamed, and no other live root tab could have created it (discovery
+ * cannot tell tabs apart, so with several candidates the tab keeps its title); null otherwise.
  */
 export function pickRootTabTitle(
   session: Pick<Session, 'kind' | 'renamed'> | undefined,
-  added: readonly { id: string; name: string }[]
+  added: readonly { id: string; name: string }[],
+  otherLiveRootTabs = 0
 ): string | null {
-  if (!session || session.kind !== 'root' || session.renamed) return null
+  if (!session || session.kind !== 'root' || session.renamed || otherLiveRootTabs > 0) return null
   const [only] = added
   return added.length === 1 && only ? only.name : null
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { claimRootRegistration, pickRootTabTitle, terminalStore } from '../src/renderer/src/terminalStore'
+import { claimRootRegistration, countOtherLiveRootTabs, pickRootTabTitle, terminalStore } from '../src/renderer/src/terminalStore'
 
 const one = [{ id: 'p1', name: 'Berlin Synth' }]
 const two = [...one, { id: 'p2', name: 'Other' }]
@@ -21,6 +21,36 @@ describe('pickRootTabTitle', () => {
   })
   it('returns null when the session no longer exists', () => {
     expect(pickRootTabTitle(undefined, one)).toBeNull()
+  })
+  it('returns null when other live root tabs could have created the project', () => {
+    expect(pickRootTabTitle({ kind: 'root' }, one, 1)).toBeNull()
+    expect(pickRootTabTitle({ kind: 'root' }, one, 2)).toBeNull()
+  })
+  it('names the tab when no other live root tab exists', () => {
+    expect(pickRootTabTitle({ kind: 'root' }, one, 0)).toBe('Berlin Synth')
+  })
+})
+
+describe('countOtherLiveRootTabs', () => {
+  const s = (over: { id: string; kind?: 'root' | 'agent'; exited?: boolean; renamed?: boolean }) => ({
+    kind: 'root' as const,
+    exited: false,
+    ...over
+  })
+
+  it('counts other root tabs that are still running and unnamed', () => {
+    expect(countOtherLiveRootTabs([s({ id: 'a' }), s({ id: 'b' }), s({ id: 'c' })], 'a')).toBe(2)
+  })
+  it('ignores the session itself', () => {
+    expect(countOtherLiveRootTabs([s({ id: 'a' })], 'a')).toBe(0)
+  })
+  it('ignores exited, already renamed and non-root tabs', () => {
+    expect(
+      countOtherLiveRootTabs(
+        [s({ id: 'a' }), s({ id: 'b', exited: true }), s({ id: 'c', renamed: true }), s({ id: 'd', kind: 'agent' })],
+        'a'
+      )
+    ).toBe(0)
   })
 })
 
