@@ -25,7 +25,7 @@ Requirements at runtime: `git`, PowerShell and the `claude` CLI on `PATH`.
 
 The global **Refresh** button first scans the plugins folder (`root` in `plugins.yaml`, else the common parent of the project paths) and appends any project that is not listed yet to `plugins.yaml`, then reloads the overview. The per-card refresh never scans.
 
-- Projects scaffolded from the **+** tab are registered the same way: the scan runs when you leave that tab for Overview, close it, or its session exits (no polling). The tab is renamed after the new project only when exactly one project was added and you have not renamed the tab yourself.
+- Projects scaffolded from the **+** tab are registered the same way: the scan runs when you leave that tab for Overview, close it, or its session exits (no polling). The tab is renamed after the new project only when exactly one project was added, you have not renamed the tab yourself, and no other **+** tab is still running (the scan cannot tell which tab created a project, so with several candidates the tabs keep their titles).
 - Only direct child folders are considered (no recursion); hidden folders (`.name`), `node_modules` and symlinks/junctions are skipped, as is any folder whose path is already in `plugins.yaml` (compared case-insensitively on Windows paths).
 - A folder counts as a project when it contains a `*.jucer` file (`buildSystem: jucer`), a `CMakeLists.txt` (`cmake`), or both (`both`).
 - New entries are minimal: `id` = lowercase slug of the folder name (`-2`, `-3`... on collisions), `name` = folder name, `path` = the folder, `stage: idea`, `formats: [VST3]`, no `build` block (add one by hand to enable the Build button).

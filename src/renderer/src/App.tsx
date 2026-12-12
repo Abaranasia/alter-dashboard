@@ -5,7 +5,7 @@ import { createGeneration } from '../../shared/generation'
 import { cardRefreshToken, replaceProjectGit } from '../../shared/overview'
 import { ProjectCard } from './components/ProjectCard'
 import { TerminalView } from './components/TerminalView'
-import { buildingProjectIds, claimRootRegistration, createRenameGuard, pickRootTabTitle, terminalStore, validatingProjectIds, validationResults } from './terminalStore'
+import { buildingProjectIds, claimRootRegistration, countOtherLiveRootTabs, createRenameGuard, pickRootTabTitle, terminalStore, validatingProjectIds, validationResults } from './terminalStore'
 
 const OVERVIEW = 'overview'
 
@@ -66,7 +66,8 @@ export function App() {
   const registerFromRoot = useCallback(
     (sessionId: string): void => {
       void refresh((added) => {
-        const title = pickRootTabTitle(terminalStore.get(sessionId), added)
+        const others = countOtherLiveRootTabs(terminalStore.getSnapshot(), sessionId)
+        const title = pickRootTabTitle(terminalStore.get(sessionId), added, others)
         if (title !== null) terminalStore.rename(sessionId, title)
       })
     },
