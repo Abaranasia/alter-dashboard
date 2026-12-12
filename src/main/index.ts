@@ -8,9 +8,10 @@ import { readGitStatus, type GitRunner } from '../core/git'
 import { readOpenspec } from '../core/openspec'
 import { readRoadmap } from '../core/roadmap'
 import { findLatestStandalone, launchLatestStandalone } from '../core/standaloneBuild'
+import { findLatestVst3, resolveVst3ForValidation } from '../core/vst3Build'
 import { resolvePluginsRoot } from '../core/pluginsRoot'
 import { loadManifest, type Project } from '../core/manifest'
-import { CHANNELS, toStandaloneBuildResult, type StandaloneBuildResult, type OpenspecReadResult, type OverviewResult, type RoadmapReadResult, type SimpleResult, type StartResult, type StartRootResult } from '../shared/ipc'
+import { CHANNELS, toPluginBuildResult, toStandaloneBuildResult, type PluginBuildResult, type StandaloneBuildResult, type OpenspecReadResult, type OverviewResult, type RoadmapReadResult, type SimpleResult, type StartResult, type StartRootResult } from '../shared/ipc'
 import type { ScreenshotResult } from '../shared/ipc'
 import type { GitStatusResult } from '../core/git'
 import { toProjectOverview } from '../shared/overview'
@@ -22,6 +23,10 @@ import { BuildGuard, teardownSessions } from './buildGuard'
 import { shouldTeardownOnNavigation } from './rendererLifecycle'
 import { buildBuildPlan, checkBuildTarget, isInside } from './buildCommand'
 import { buildAgentPlan } from './terminalCommand'
+import { buildValidatePlan } from './validateCommand'
+import { locatePluginval } from '../core/pluginvalLocator'
+import { nodeLocatorPorts } from './pluginvalPorts'
+import { VALIDATE_MARKERS } from './buildCompletion'
 import { runPtySmoke } from './smoke'
 import { CaptureGate, runScreenshotCapture } from '../core/screenshot'
 import { CAPTURE_OPTIONS, readScreenshot, realCaptureDeps } from './screenshotCapture'
@@ -48,6 +53,8 @@ async function findProject(id: string): Promise<Project | null> {
 
 let mainWindow: BrowserWindow | null = null
 const builds = new BuildGuard()
+/** Sibling guard for pluginval runs: same one-at-a-time rule per project, validation markers. */
+const validations = new BuildGuard(VALIDATE_MARKERS)
 const captures = new CaptureGate()
 /** Aborted on quit so a pending capture stops (kills its PowerShell helper). */
 const captureAbort = new AbortController()
@@ -62,7 +69,7 @@ function sendToRenderer(channel: string, payload: unknown): void {
 const sessions = new PtySessions({
   data: (sessionId, data) => {
     sendToRenderer(CHANNELS.terminalData, { sessionId, data })
-    const done = builds.feed(sessionId, data)
+    const done = builds.feed(sessionId, data) ?? validations.feed(sessionId, data)
     if (done) {
       // Build finished: the slot is already free; the pty stays open so the user can read the output.
       sendToRenderer(CHANNELS.buildFinished, { sessionId, ok: done.ok })
@@ -70,6 +77,7 @@ const sessions = new PtySessions({
   },
   exit: (sessionId, exitCode) => {
     builds.end(sessionId)
+    validations.end(sessionId)
     sendToRenderer(CHANNELS.terminalExit, { sessionId, exitCode })
   }
 })
@@ -145,6 +153,12 @@ function registerIpc(): void {
     async (project) => toStandaloneBuildResult(await findLatestStandalone(project.path, nodeFs))
   )
 
+  handleProjectRead<PluginBuildResult>(
+    CHANNELS.pluginBuild,
+    (error) => ({ ok: false, error }),
+    async (project) => toPluginBuildResult(await findLatestVst3(project.path, nodeFs))
+  )
+
   handleProjectRead<SimpleResult>(
     CHANNELS.launchStandalone,
     (error) => ({ ok: false, error }),
@@ -218,6 +232,7 @@ function registerIpc(): void {
     if (!project) return { ok: false, error: 'unknown project' }
     if (!project.build) return { ok: false, error: `${project.name} has no build block in plugins.yaml` }
     if (!existsSync(project.path)) return { ok: false, error: `Path does not exist: ${project.path}` }
+    if (validations.isRunning(project.id)) return { ok: false, error: `A validation is running for ${project.name}.` }
     const target = await checkBuildTarget(project.path, project.build.file, {
       exists: async (p) => existsSync(p),
       realpath
@@ -230,6 +245,30 @@ function registerIpc(): void {
       return { ok: true, sessionId: started.sessionId, projectId: project.id, title: `Build ${project.name}` }
     } catch (err) {
       return { ok: false, error: `Failed to start build: ${(err as Error).message}` }
+    }
+  })
+
+  // Validate terminal: pluginval runs on the newest built .vst3 that main finds itself; the renderer sends {projectId}.
+  ipcMain.handle(CHANNELS.terminalStartValidate, async (e, raw): Promise<StartResult> => {
+    if (!trusted(e)) return { ok: false, error: 'untrusted sender' }
+    const parsed = projectReadPayload.safeParse(raw)
+    if (!parsed.success) return { ok: false, error: 'invalid payload' }
+    const project = await findProject(parsed.data.projectId)
+    if (!project) return { ok: false, error: 'unknown project' }
+    if (!existsSync(project.path)) return { ok: false, error: `Path does not exist: ${project.path}` }
+    if (builds.isRunning(project.id)) return { ok: false, error: `A build is running for ${project.name}; wait for it to finish.` }
+    // Resolve pluginval before anything is spawned: a missing tool is a clear error here, not a failed tab.
+    const pluginval = await locatePluginval(project.validate?.pluginval, nodeLocatorPorts(app.getAppPath(), process.env))
+    if (!pluginval.ok) return { ok: false, error: pluginval.error }
+    const plugin = await resolveVst3ForValidation(project.path, { fs: nodeFs, isInside })
+    if (!plugin.ok) return plugin
+    try {
+      const plan = buildValidatePlan(plugin.pluginPath, pluginval.path, process.env)
+      const started = await validations.tryStart(project.id, () => sessions.start(plan, project.path))
+      if (!started.ok) return { ok: false, error: `A validation is already running for ${project.name}.` }
+      return { ok: true, sessionId: started.sessionId, projectId: project.id, title: `Validate ${project.name}` }
+    } catch (err) {
+      return { ok: false, error: `Failed to start validation: ${(err as Error).message}` }
     }
   })
 
@@ -246,12 +285,16 @@ function registerIpc(): void {
     if (!trusted(e) || !p.success) return
     // Free the build slot now so a new click works right after the tab is closed; pty exit is async.
     builds.end(p.data.sessionId)
+    validations.end(p.data.sessionId)
     sessions.kill(p.data.sessionId)
   })
 }
 
 /** The renderer lost (or is losing) its terminal tabs, so nothing could close these sessions: end them. */
-const endAllSessions = (): void => teardownSessions(sessions, builds)
+const endAllSessions = (): void => {
+  teardownSessions(sessions, builds)
+  validations.endAll()
+}
 
 function createWindow(): void {
   mainWindow = new BrowserWindow({

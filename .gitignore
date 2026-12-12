@@ -6,3 +6,5 @@ release
 
 .atl/
 .codegraph/
+
+.env

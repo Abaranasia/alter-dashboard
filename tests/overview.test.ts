@@ -58,3 +58,13 @@ describe('toProjectOverview', () => {
     expect(toProjectOverview(project('a'), git).canBuild).toBe(false)
   })
 })
+
+describe('toProjectOverview', () => {
+  it('keeps the build and validate blocks (and the pluginval path) out of the renderer payload', () => {
+    const p = { id: 'a', name: 'a', build: { tool: 'cmake', file: 'b', config: 'Release' }, validate: { pluginval: 'C:\\pv.exe' } } as unknown as Project
+    const o = toProjectOverview(p, gitErr('x'))
+    expect(o.project).not.toHaveProperty('build')
+    expect(o.project).not.toHaveProperty('validate')
+    expect(o.canBuild).toBe(true)
+  })
+})

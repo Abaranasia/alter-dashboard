@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { BuildCompletionDetector, BUILD_MARKERS } from '../src/main/buildCompletion'
+import { BuildCompletionDetector, BUILD_MARKERS, VALIDATE_MARKERS } from '../src/main/buildCompletion'
 
 const OK = '=== BUILD SUCCEEDED ==='
 const FAIL = '=== BUILD FAILED ==='
@@ -88,5 +88,15 @@ describe('BuildCompletionDetector', () => {
     for (let i = 0; i < 5000; i++) d.feed(`line ${i}\r\n`)
     expect(d.bufferedLength).toBeLessThanOrEqual(256)
     expect(d.feed(`${FAIL}\r\n`)).toEqual({ ok: false })
+  })
+})
+
+describe('BuildCompletionDetector with validation markers', () => {
+  it('maps passed/failed lines to ok and ignores build markers', () => {
+    expect(VALIDATE_MARKERS).toEqual({ succeeded: '=== VALIDATION PASSED ===', failed: '=== VALIDATION FAILED ===' })
+    expect(new BuildCompletionDetector(VALIDATE_MARKERS).feed('=== VALIDATION PASSED ===\n')).toEqual({ ok: true })
+    expect(new BuildCompletionDetector(VALIDATE_MARKERS).feed('=== VALIDATION FAILED ===\n')).toEqual({ ok: false })
+    expect(new BuildCompletionDetector(VALIDATE_MARKERS).feed('=== BUILD SUCCEEDED ===\n')).toBeNull()
+    expect(new BuildCompletionDetector().feed('=== VALIDATION PASSED ===\n')).toBeNull()
   })
 })

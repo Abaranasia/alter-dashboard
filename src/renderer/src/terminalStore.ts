@@ -5,11 +5,11 @@ export interface Session {
   /** Null for the root agent session, which belongs to the plugins folder rather than a project. */
   projectId: string | null
   title: string
-  /** 'build' sessions run the manifest build and block further builds for the project; 'root' runs the agent in the plugins folder. */
-  kind: 'agent' | 'build' | 'root'
+  /** 'build' sessions run the manifest build and block further builds for the project; 'validate' runs pluginval on the built plugin; 'root' runs the agent in the plugins folder. */
+  kind: 'agent' | 'build' | 'validate' | 'root'
   exited: boolean
   exitCode?: number
-  /** Set when a build terminal printed its final marker; the terminal itself stays open. */
+  /** Set when a build or validate terminal printed its final marker; the terminal itself stays open. */
   buildDone?: { ok: boolean }
   /** Output received so far; replayed when the xterm view mounts. */
   chunks: string[]
@@ -21,6 +21,23 @@ export function buildingProjectIds(sessions: readonly Session[]): ReadonlySet<st
     .filter((s) => s.kind === 'build' && !s.exited && !s.buildDone)
     .flatMap((s) => (s.projectId === null ? [] : [s.projectId]))
   return new Set(ids)
+}
+
+/** Projects with a validation still running (terminal open, not exited, final marker not yet seen). */
+export function validatingProjectIds(sessions: readonly Session[]): ReadonlySet<string> {
+  const ids = sessions
+    .filter((s) => s.kind === 'validate' && !s.exited && !s.buildDone)
+    .flatMap((s) => (s.projectId === null ? [] : [s.projectId]))
+  return new Set(ids)
+}
+
+/** Newest finished validation verdict per project (true = passed). Sessions without a final marker give no verdict. */
+export function validationResults(sessions: readonly Session[]): ReadonlyMap<string, boolean> {
+  const results = new Map<string, boolean>()
+  for (const s of sessions) {
+    if (s.kind === 'validate' && s.projectId !== null && s.buildDone) results.set(s.projectId, s.buildDone.ok)
+  }
+  return results
 }
 
 type Listener = () => void
@@ -49,7 +66,7 @@ class TerminalStore {
     })
     const offFinished = api.onBuildFinished(({ sessionId, ok }) => {
       const s = this.sessions.find((x) => x.id === sessionId)
-      if (s && s.kind === 'build') {
+      if (s && (s.kind === 'build' || s.kind === 'validate')) {
         s.buildDone = { ok }
         this.emit()
       }
