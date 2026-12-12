@@ -154,7 +154,7 @@ describe('discoverProjects', () => {
 
   describe('CRLF manifests', () => {
     const CRLF = MANIFEST.replace(/\n/g, '\r\n')
-    const lone = (text: string): number => text.replace(/\r\n/g, '').split('\n').length - 1
+    const countBareLf = (text: string): number => text.replace(/\r\n/g, '').split('\n').length - 1
 
     it('keeps CRLF everywhere when splicing into a block list, original bytes untouched', async () => {
       const r = await discoverProjects(CRLF, fakeFs(files({ 'H:/Plugins/New/CMakeLists.txt': '' })))
@@ -162,7 +162,7 @@ describe('discoverProjects', () => {
       if (!r.ok) return
       expect(r.text.startsWith(CRLF)).toBe(true)
       expect(r.text.length).toBeGreaterThan(CRLF.length)
-      expect(lone(r.text)).toBe(0)
+      expect(countBareLf(r.text)).toBe(0)
       expect(ids(r.text)).toEqual(['berlin', 'new'])
     })
 
@@ -171,7 +171,7 @@ describe('discoverProjects', () => {
       const r = await discoverProjects(noTrailing, fakeFs(files({ 'H:/Plugins/New/CMakeLists.txt': '' })))
       expect(r.ok).toBe(true)
       if (!r.ok) return
-      expect(lone(r.text)).toBe(0)
+      expect(countBareLf(r.text)).toBe(0)
       expect(ids(r.text)).toEqual(['berlin', 'new'])
     })
 
@@ -180,7 +180,7 @@ describe('discoverProjects', () => {
       const r = await discoverProjects(manifest, fakeFs({ '/home/u/plugins/Foo/CMakeLists.txt': '' }))
       expect(r.ok).toBe(true)
       if (!r.ok) return
-      expect(lone(r.text)).toBe(0)
+      expect(countBareLf(r.text)).toBe(0)
       expect(r.text).toContain('\r\n')
     })
 
