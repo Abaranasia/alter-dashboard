@@ -1,0 +1,189 @@
+import { Document, isMap, isSeq, parseDocument, type YAMLSeq } from 'yaml'
+import { joinPath, type FsPort } from './fs'
+import { parseManifest, type Manifest } from './manifest'
+import { resolvePluginsRoot } from './pluginsRoot'
+
+export interface AddedProject {
+  id: string
+  name: string
+}
+
+/** `text` is the manifest to persist (identical to the input when nothing was added). */
+export type DiscoverResult = { ok: true; text: string; added: AddedProject[] } | { ok: false; error: string }
+export type PersistResult = { ok: true; added: AddedProject[] } | { ok: false; error: string }
+
+/** Where the manifest text lives; the adapter writes atomically. */
+export interface ManifestIo {
+  read: () => Promise<string>
+  write: (text: string) => Promise<void>
+}
+
+const ID_PATTERN = /^[a-z0-9][a-z0-9-]*$/
+const DEFAULT_FORMATS = ['VST3']
+/** Re-runs after a manual edit lands between our read and our write. */
+const MAX_ATTEMPTS = 3
+
+const isWin32Style = (p: string): boolean => /^[A-Za-z]:|\\/.test(p)
+
+/** Comparison key: win32-style paths ignore case, separator style and trailing separators. */
+function pathKey(p: string): string {
+  const trimmed = p.replace(/[\\/]+$/, '')
+  return isWin32Style(p) ? trimmed.replace(/\//g, '\\').toLowerCase() : trimmed
+}
+
+export function slugify(name: string): string {
+  return name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
+}
+
+function uniqueId(base: string, taken: Set<string>): string {
+  if (!taken.has(base)) return base
+  for (let n = 2; ; n++) if (!taken.has(`${base}-${n}`)) return `${base}-${n}`
+}
+
+type BuildSystem = 'jucer' | 'cmake' | 'both'
+
+/** null when the folder does not look like a JUCE/C++ project (or cannot be read). */
+async function inferBuildSystem(fs: FsPort, dir: string): Promise<BuildSystem | null> {
+  let entries
+  try {
+    entries = await fs.listDir(dir)
+  } catch {
+    return null
+  }
+  const files = entries.filter((e) => !e.isDirectory && !e.isSymbolicLink).map((e) => e.name.toLowerCase())
+  const jucer = files.some((n) => n.endsWith('.jucer'))
+  const cmake = files.includes('cmakelists.txt')
+  return jucer && cmake ? 'both' : jucer ? 'jucer' : cmake ? 'cmake' : null
+}
+
+interface NewEntry extends AddedProject {
+  path: string
+  buildSystem: BuildSystem
+}
+
+async function findNew(manifest: Manifest, fs: FsPort): Promise<NewEntry[]> {
+  const root = resolvePluginsRoot(manifest)
+  if (!root.ok) return []
+  let children
+  try {
+    children = await fs.listDir(root.root)
+  } catch {
+    return []
+  }
+  const known = new Set(manifest.projects.map((p) => pathKey(p.path)))
+  const taken = new Set(manifest.projects.map((p) => p.id))
+  const found: NewEntry[] = []
+  for (const child of children) {
+    if (!child.isDirectory || child.isSymbolicLink) continue
+    if (child.name.startsWith('.') || child.name === 'node_modules') continue
+    const path = joinPath(root.root, child.name)
+    if (known.has(pathKey(path))) continue
+    const base = slugify(child.name)
+    if (!ID_PATTERN.test(base)) continue
+    const buildSystem = await inferBuildSystem(fs, path)
+    if (!buildSystem) continue
+    const id = uniqueId(base, taken)
+    taken.add(id)
+    found.push({ id, name: child.name, path, stage: 'idea', buildSystem } as NewEntry)
+  }
+  return found
+}
+
+const STRINGIFY = { flowCollectionPadding: false } as const
+
+/** Serialises entries as block-sequence items (formats inline), the way the manifest is written by hand. */
+function renderItems(entries: object[], indent: string): string {
+  const doc = new Document(entries)
+  for (const item of (doc.contents as YAMLSeq).items) {
+    if (isMap(item)) {
+      const formats = item.get('formats', true)
+      if (isSeq(formats)) formats.flow = true
+    }
+  }
+  return doc
+    .toString(STRINGIFY)
+    .split('\n')
+    .map((line) => (line === '' ? line : indent + line))
+    .join('\n')
+}
+
+/**
+ * Byte-preserving append: when `projects` is a non-empty block list, the new items are spliced in right after
+ * the last item, so every existing comment, spacing and quote style stays exactly as written. null otherwise.
+ */
+function spliceIntoBlockSeq(text: string, entries: object[]): string | null {
+  const projects = parseDocument(text).get('projects', true)
+  if (!isSeq(projects) || projects.flow || projects.items.length === 0) return null
+  const last = projects.items[projects.items.length - 1]
+  if (!isMap(last) || !last.range) return null
+  const at = last.range[1]
+  const lineStart = text.lastIndexOf('\n', last.range[0]) + 1
+  const dash = /^(\s*)-/.exec(text.slice(lineStart, last.range[0]))
+  if (!dash) return null
+  const block = renderItems(entries, dash[1] ?? '')
+  return text.slice(0, at) + (text[at - 1] === '\n' ? '' : '\n') + block + text.slice(at)
+}
+
+/** Fallback for an empty or flow-style `projects`: the Document API (comments survive, spacing may normalise). */
+function addWithDocument(text: string, entries: object[]): string {
+  const doc = parseDocument(text)
+  for (const entry of entries) {
+    const node = doc.createNode(entry)
+    if (isMap(node)) {
+      const formats = node.get('formats', true)
+      if (isSeq(formats)) formats.flow = true
+    }
+    doc.addIn(['projects'], node)
+  }
+  return doc.toString(STRINGIFY)
+}
+
+/**
+ * Finds project folders under the plugins root that plugins.yaml does not list and appends minimal entries
+ * (stage idea, formats VST3, inferred buildSystem, no build block). The YAML Document API keeps the user's
+ * comments and formatting; existing entries are never touched.
+ */
+export async function discoverProjects(manifestText: string, fs: FsPort): Promise<DiscoverResult> {
+  const parsed = parseManifest(manifestText)
+  if (!parsed.ok) return parsed
+  const found = await findNew(parsed.manifest, fs)
+  if (found.length === 0) return { ok: true, text: manifestText, added: [] }
+
+  const entries = found.map((f) => ({
+    id: f.id,
+    name: f.name,
+    path: f.path,
+    stage: 'idea',
+    formats: DEFAULT_FORMATS,
+    buildSystem: f.buildSystem
+  }))
+  const text = spliceIntoBlockSeq(manifestText, entries) ?? addWithDocument(manifestText, entries)
+  // Never hand back text that would not load again.
+  const check = parseManifest(text)
+  if (!check.ok) return check
+  return { ok: true, text, added: found.map(({ id, name }) => ({ id, name })) }
+}
+
+/**
+ * Read, discover, then re-read right before writing: if the file changed meanwhile, discover again against
+ * the fresh content so a manual edit is never clobbered. Never throws.
+ */
+export async function discoverAndPersist(ports: { fs: FsPort; manifest: ManifestIo }): Promise<PersistResult> {
+  try {
+    let text = await ports.manifest.read()
+    for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+      const result = await discoverProjects(text, ports.fs)
+      if (!result.ok) return result
+      if (result.added.length === 0) return { ok: true, added: [] }
+      const fresh = await ports.manifest.read()
+      if (fresh === text) {
+        await ports.manifest.write(result.text)
+        return { ok: true, added: result.added }
+      }
+      text = fresh
+    }
+    return { ok: false, error: 'plugins.yaml kept changing while discovering projects; try again' }
+  } catch (e) {
+    return { ok: false, error: `Project discovery failed: ${(e as Error).message}` }
+  }
+}

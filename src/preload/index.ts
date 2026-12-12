@@ -9,6 +9,7 @@ function subscribe<T>(channel: string, cb: (e: T) => void): () => void {
 
 const api: AlterApi = {
   getOverview: () => ipcRenderer.invoke(CHANNELS.overview),
+  discoverProjects: () => ipcRenderer.invoke(CHANNELS.discoverProjects),
   openFolder: (projectId) => ipcRenderer.invoke(CHANNELS.openFolder, { projectId }),
   getGitStatus: (projectId) => ipcRenderer.invoke(CHANNELS.gitStatus, { projectId }),
   getOpenspec: (projectId) => ipcRenderer.invoke(CHANNELS.openspec, { projectId }),

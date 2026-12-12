@@ -1,7 +1,7 @@
 import { app, BrowserWindow, ipcMain, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { readFile, realpath } from 'node:fs/promises'
+import { readFile, realpath, rename, writeFile, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { readGitStatus, type GitRunner } from '../core/git'
@@ -10,8 +10,9 @@ import { readRoadmap } from '../core/roadmap'
 import { findLatestStandalone, launchLatestStandalone } from '../core/standaloneBuild'
 import { findLatestVst3, resolveVst3ForValidation } from '../core/vst3Build'
 import { resolvePluginsRoot } from '../core/pluginsRoot'
+import { discoverAndPersist } from '../core/discoverProjects'
 import { loadManifest, type Project } from '../core/manifest'
-import { CHANNELS, toPluginBuildResult, toStandaloneBuildResult, type PluginBuildResult, type StandaloneBuildResult, type OpenspecReadResult, type OverviewResult, type RoadmapReadResult, type SimpleResult, type StartResult, type StartRootResult } from '../shared/ipc'
+import { CHANNELS, toPluginBuildResult, toStandaloneBuildResult, type PluginBuildResult, type StandaloneBuildResult, type OpenspecReadResult, type DiscoverProjectsResult, type OverviewResult, type RoadmapReadResult, type SimpleResult, type StartResult, type StartRootResult } from '../shared/ipc'
 import type { ScreenshotResult } from '../shared/ipc'
 import type { GitStatusResult } from '../core/git'
 import { toProjectOverview } from '../shared/overview'
@@ -45,6 +46,22 @@ const git: GitRunner = async (cwd, args) => {
 
 const manifestPath = (): string => join(app.getAppPath(), 'plugins.yaml')
 const loadProjects = () => loadManifest(manifestPath(), (p) => readFile(p, 'utf8'))
+
+/** Reads plugins.yaml and replaces it atomically (temp file in the same folder, then rename). */
+const manifestIo = {
+  read: () => readFile(manifestPath(), 'utf8'),
+  write: async (text: string): Promise<void> => {
+    const target = manifestPath()
+    const tmp = `${target}.${process.pid}.tmp`
+    try {
+      await writeFile(tmp, text, 'utf8')
+      await rename(tmp, target)
+    } catch (err) {
+      await unlink(tmp).catch(() => undefined)
+      throw err
+    }
+  }
+}
 
 async function findProject(id: string): Promise<Project | null> {
   const m = await loadProjects()
@@ -117,6 +134,12 @@ function registerIpc(): void {
       )
     )
     return { ok: true, projects }
+  })
+
+  // Global refresh: no renderer input; main scans the plugins folder and appends untracked projects to plugins.yaml.
+  ipcMain.handle(CHANNELS.discoverProjects, async (e): Promise<DiscoverProjectsResult> => {
+    if (!trusted(e)) return { ok: false, error: 'untrusted sender' }
+    return discoverAndPersist({ fs: nodeFs, manifest: manifestIo })
   })
 
   ipcMain.handle(CHANNELS.openFolder, async (e, raw): Promise<SimpleResult> => {

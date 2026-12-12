@@ -21,6 +21,15 @@ Package manager: pnpm (pinned in `packageManager`). Build scripts are allowed on
 Projects live in `plugins.yaml` (absolute paths; `stage`: idea|alpha|beta|released; `buildSystem`: jucer|cmake|both).
 Requirements at runtime: `git`, PowerShell and the `claude` CLI on `PATH`.
 
+### Discovering new projects
+
+The global **Refresh** button first scans the plugins folder (`root` in `plugins.yaml`, else the common parent of the project paths) and appends any project that is not listed yet to `plugins.yaml`, then reloads the overview. The per-card refresh never scans.
+
+- Only direct child folders are considered (no recursion); hidden folders (`.name`), `node_modules` and symlinks/junctions are skipped, as is any folder whose path is already in `plugins.yaml` (compared case-insensitively on Windows paths).
+- A folder counts as a project when it contains a `*.jucer` file (`buildSystem: jucer`), a `CMakeLists.txt` (`cmake`), or both (`both`).
+- New entries are minimal: `id` = lowercase slug of the folder name (`-2`, `-3`... on collisions), `name` = folder name, `path` = the folder, `stage: idea`, `formats: [VST3]`, no `build` block (add one by hand to enable the Build button).
+- Existing entries, comments and formatting are left untouched; the file is re-read right before an atomic write (temp file + rename). If `plugins.yaml` does not validate, nothing is written and the error is shown as a notice. A notice also lists what was added.
+
 ## Architecture (hexagonal)
 
 ```

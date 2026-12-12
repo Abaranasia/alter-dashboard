@@ -9,6 +9,7 @@ import type { Vst3Result } from '../core/vst3Build'
 /** Allowlisted IPC channels. Anything else is rejected by the preload bridge. */
 export const CHANNELS = {
   overview: 'projects:overview',
+  discoverProjects: 'projects:discover',
   openFolder: 'projects:openFolder',
   openspec: 'projects:openspec',
   roadmap: 'projects:roadmap',
@@ -73,6 +74,11 @@ export interface ScreenshotUpdatedEvent {
   projectId: string
 }
 
+/** Projects appended to plugins.yaml by discovery; the folder and file paths never leave main. */
+export type DiscoverProjectsResult =
+  | { ok: true; added: { id: string; name: string }[] }
+  | { ok: false; error: string }
+
 export type SimpleResult = { ok: true } | { ok: false; error: string }
 
 export interface TerminalDataEvent {
@@ -92,6 +98,8 @@ export interface BuildFinishedEvent {
 /** The API exposed on `window.alter` by the preload script. */
 export interface AlterApi {
   getOverview(): Promise<OverviewResult>
+  /** Adds untracked project folders from the plugins folder to plugins.yaml; no arguments, main resolves everything. */
+  discoverProjects(): Promise<DiscoverProjectsResult>
   openFolder(projectId: string): Promise<SimpleResult>
   getGitStatus(projectId: string): Promise<GitStatusResult>
   getOpenspec(projectId: string): Promise<OpenspecReadResult>
