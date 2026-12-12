@@ -11,6 +11,7 @@ import { findLatestStandalone, launchLatestStandalone } from '../core/standalone
 import { findLatestVst3, resolveVst3ForValidation } from '../core/vst3Build'
 import { resolvePluginsRoot } from '../core/pluginsRoot'
 import { discoverAndPersist } from '../core/discoverProjects'
+import { singleFlight } from '../core/singleFlight'
 import { loadManifest, type Project } from '../core/manifest'
 import { CHANNELS, toPluginBuildResult, toStandaloneBuildResult, type PluginBuildResult, type StandaloneBuildResult, type OpenspecReadResult, type DiscoverProjectsResult, type OverviewResult, type RoadmapReadResult, type SimpleResult, type StartResult, type StartRootResult } from '../shared/ipc'
 import type { ScreenshotResult } from '../shared/ipc'
@@ -137,9 +138,11 @@ function registerIpc(): void {
   })
 
   // Global refresh: no renderer input; main scans the plugins folder and appends untracked projects to plugins.yaml.
+  // Overlapping calls (a double-clicked refresh) share one run so they never race on the same temp file.
+  const discoverOnce = singleFlight(() => discoverAndPersist({ fs: nodeFs, manifest: manifestIo }))
   ipcMain.handle(CHANNELS.discoverProjects, async (e): Promise<DiscoverProjectsResult> => {
     if (!trusted(e)) return { ok: false, error: 'untrusted sender' }
-    return discoverAndPersist({ fs: nodeFs, manifest: manifestIo })
+    return discoverOnce()
   })
 
   ipcMain.handle(CHANNELS.openFolder, async (e, raw): Promise<SimpleResult> => {

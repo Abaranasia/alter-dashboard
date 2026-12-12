@@ -28,7 +28,7 @@ The global **Refresh** button first scans the plugins folder (`root` in `plugins
 - Only direct child folders are considered (no recursion); hidden folders (`.name`), `node_modules` and symlinks/junctions are skipped, as is any folder whose path is already in `plugins.yaml` (compared case-insensitively on Windows paths).
 - A folder counts as a project when it contains a `*.jucer` file (`buildSystem: jucer`), a `CMakeLists.txt` (`cmake`), or both (`both`).
 - New entries are minimal: `id` = lowercase slug of the folder name (`-2`, `-3`... on collisions), `name` = folder name, `path` = the folder, `stage: idea`, `formats: [VST3]`, no `build` block (add one by hand to enable the Build button).
-- Existing entries, comments and formatting are left untouched; the file is re-read right before an atomic write (temp file + rename). If `plugins.yaml` does not validate, nothing is written and the error is shown as a notice. A notice also lists what was added.
+- Existing entries are never changed. When `projects` is a block list, the new entries are appended as text and everything else in the file stays byte for byte; when `projects` is empty or written in flow style, comments are kept but spacing may be normalised. The file is re-read right before an atomic write (temp file + rename). If `plugins.yaml` does not validate, nothing is written and the error is shown as a notice. A notice also lists what was added.
 
 ## Architecture (hexagonal)
 
