@@ -4,7 +4,7 @@ import { createGeneration } from '../../shared/generation'
 import { cardRefreshToken, replaceProjectGit } from '../../shared/overview'
 import { ProjectCard } from './components/ProjectCard'
 import { TerminalView } from './components/TerminalView'
-import { buildingProjectIds, createRenameGuard, terminalStore, validatingProjectIds, validationResults } from './terminalStore'
+import { buildingProjectIds, claimRootRegistration, createRenameGuard, pickRootTabTitle, terminalStore, validatingProjectIds, validationResults } from './terminalStore'
 
 const OVERVIEW = 'overview'
 
@@ -26,7 +26,7 @@ export function App() {
   const validating = validatingProjectIds(sessions)
   const verdicts = validationResults(sessions)
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (onDiscovered?: (added: { id: string; name: string }[]) => void) => {
     const gen = globalGen.current.next()
     setLoading(true)
     setCardErrors({})
@@ -35,6 +35,8 @@ export function App() {
       // Discovery first so new projects show up in this very reload; it never blocks the refresh.
       try {
         const found = await window.alter.discoverProjects()
+        // Projects were added even if a newer refresh superseded this one, so report them before the guard.
+        if (found.ok) onDiscovered?.(found.added)
         if (!globalGen.current.isCurrent(gen)) return
         if (!found.ok) setNotice(found.error)
         else if (found.added.length > 0) {
@@ -55,6 +57,31 @@ export function App() {
     void refresh()
     return detach
   }, [refresh])
+
+  /** Registers projects scaffolded from a root ('+') tab and names that tab after a single new project. */
+  const registerFromRoot = useCallback(
+    (sessionId: string): void => {
+      void refresh((added) => {
+        const title = pickRootTabTitle(terminalStore.get(sessionId), added)
+        if (title !== null) terminalStore.rename(sessionId, title)
+      })
+    },
+    [refresh]
+  )
+
+  // A root session that exited may have scaffolded a project; claimRootRegistration handles each one once.
+  const exitHandled = useRef(new Set<string>())
+  useEffect(() => {
+    for (const s of sessions) {
+      if (s.exited && claimRootRegistration(s, exitHandled.current)) registerFromRoot(s.id)
+    }
+  }, [sessions, registerFromRoot])
+
+  const showOverview = (): void => {
+    const leaving = sessions.find((s) => s.id === tab)
+    setTab(OVERVIEW)
+    if (leaving && claimRootRegistration(leaving, exitHandled.current)) registerFromRoot(leaving.id)
+  }
 
   /** Re-read one project only: its git status here, its openspec/roadmap via the card's token. */
   const refreshProject = useCallback(async (projectId: string) => {
@@ -146,15 +173,18 @@ export function App() {
   }
 
   const close = (id: string): void => {
+    const closing = sessions.find((s) => s.id === id)
     window.alter.kill(id)
     terminalStore.remove(id)
     if (tab === id) setTab(OVERVIEW)
+    // The tab is gone, so nothing gets renamed; the project is still registered.
+    if (closing && claimRootRegistration(closing, exitHandled.current)) registerFromRoot(id)
   }
 
   return (
     <div className="app">
       <nav className="tabs">
-        <button className={tab === OVERVIEW ? 'tab active' : 'tab'} onClick={() => setTab(OVERVIEW)}>
+        <button className={tab === OVERVIEW ? 'tab active' : 'tab'} onClick={showOverview}>
           Overview
         </button>
         {sessions.map((s) => (

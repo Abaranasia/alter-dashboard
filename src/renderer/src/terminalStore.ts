@@ -11,8 +11,39 @@ export interface Session {
   exitCode?: number
   /** Set when a build or validate terminal printed its final marker; the terminal itself stays open. */
   buildDone?: { ok: boolean }
+  /** Set once the title was changed, by the user or automatically; protects it from further auto-renames. */
+  renamed?: boolean
   /** Output received so far; replayed when the xterm view mounts. */
   chunks: string[]
+}
+
+/**
+ * Title for a root ('+') tab after discovery: the new project's name when exactly one project
+ * was added and the tab was never renamed; null when the tab should keep its title.
+ */
+export function pickRootTabTitle(
+  session: Pick<Session, 'kind' | 'renamed'> | undefined,
+  added: readonly { id: string; name: string }[]
+): string | null {
+  if (!session || session.kind !== 'root' || session.renamed) return null
+  const [only] = added
+  return added.length === 1 && only ? only.name : null
+}
+
+/**
+ * Whether leaving or closing this session should register projects it may have scaffolded. A live root
+ * session registers every time; an exited one only once (its exit, leaving it and closing it all lead
+ * here), so a later refresh cannot supersede the one that reports the new project.
+ */
+export function claimRootRegistration(
+  session: Pick<Session, 'id' | 'kind' | 'exited'>,
+  handled: Set<string>
+): boolean {
+  if (session.kind !== 'root') return false
+  if (!session.exited) return true
+  if (handled.has(session.id)) return false
+  handled.add(session.id)
+  return true
 }
 
 /** Projects with a build still running (terminal open, not exited, final marker not yet seen). */
@@ -107,7 +138,7 @@ class TerminalStore {
     }
   }
 
-  add(s: Omit<Session, 'exited' | 'chunks'>): void {
+  add(s: Omit<Session, 'exited' | 'chunks' | 'renamed'>): void {
     this.sessions.push({ ...s, exited: false, chunks: [] })
     this.emit()
   }
@@ -124,6 +155,7 @@ class TerminalStore {
     const s = this.sessions.find((x) => x.id === id)
     if (!s || next === null || next === s.title) return
     s.title = next
+    s.renamed = true
     this.emit()
   }
 
