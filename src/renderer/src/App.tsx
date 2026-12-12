@@ -12,6 +12,7 @@ export function App() {
   const [overview, setOverview] = useState<OverviewResult | null>(null)
   const [loading, setLoading] = useState(false)
   const [tab, setTab] = useState<string>(OVERVIEW)
+  const [renaming, setRenaming] = useState<string | null>(null)
   const [globalToken, setGlobalToken] = useState(0)
   const [cardTokens, setCardTokens] = useState<Record<string, number>>({})
   const [refreshing, setRefreshing] = useState<ReadonlySet<string>>(new Set())
@@ -116,6 +117,11 @@ export function App() {
     if (!r.ok) setNotice(r.error)
   }
 
+  const finishRename = (id: string, value: string): void => {
+    terminalStore.rename(id, value)
+    setRenaming(null)
+  }
+
   const close = (id: string): void => {
     window.alter.kill(id)
     terminalStore.remove(id)
@@ -130,10 +136,34 @@ export function App() {
         </button>
         {sessions.map((s) => (
           <span key={s.id} className={tab === s.id ? 'tab active' : 'tab'}>
-            <button className="tab-label" onClick={() => setTab(s.id)}>
-              {s.title}
-              {s.exited ? ` (exited ${s.exitCode ?? ''})` : ''}
-            </button>
+            {renaming === s.id ? (
+              <input
+                className="tab-rename"
+                aria-label="Tab name"
+                autoFocus
+                defaultValue={s.title}
+                maxLength={60}
+                onFocus={(e) => e.currentTarget.select()}
+                onBlur={(e) => finishRename(s.id, e.currentTarget.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') finishRename(s.id, e.currentTarget.value)
+                  else if (e.key === 'Escape') setRenaming(null)
+                }}
+              />
+            ) : (
+              <button
+                className="tab-label"
+                title="Double-click to rename"
+                onClick={() => setTab(s.id)}
+                onDoubleClick={() => {
+                  setTab(s.id)
+                  setRenaming(s.id)
+                }}
+              >
+                {s.title}
+                {s.exited ? ` (exited ${s.exitCode ?? ''})` : ''}
+              </button>
+            )}
             <button className="tab-close" title="Close and kill session" onClick={() => close(s.id)}>
               x
             </button>
