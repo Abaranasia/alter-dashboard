@@ -32,6 +32,17 @@ export function App() {
     setCardErrors({})
     setGlobalToken((t) => t + 1)
     try {
+      // Discovery first so new projects show up in this very reload; it never blocks the refresh.
+      try {
+        const found = await window.alter.discoverProjects()
+        if (!globalGen.current.isCurrent(gen)) return
+        if (!found.ok) setNotice(found.error)
+        else if (found.added.length > 0) {
+          setNotice(`Added ${found.added.length} new project${found.added.length === 1 ? '' : 's'}: ${found.added.map((p) => p.name).join(', ')}`)
+        }
+      } catch {
+        // Discovery is best effort.
+      }
       const result = await window.alter.getOverview()
       if (globalGen.current.isCurrent(gen)) setOverview(result)
     } finally {
