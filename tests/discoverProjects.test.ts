@@ -152,6 +152,44 @@ describe('discoverProjects', () => {
     expect(second).toEqual({ ok: true, text: first.text, added: [] })
   })
 
+  describe('CRLF manifests', () => {
+    const CRLF = MANIFEST.replace(/\n/g, '\r\n')
+    const lone = (text: string): number => text.replace(/\r\n/g, '').split('\n').length - 1
+
+    it('keeps CRLF everywhere when splicing into a block list, original bytes untouched', async () => {
+      const r = await discoverProjects(CRLF, fakeFs(files({ 'H:/Plugins/New/CMakeLists.txt': '' })))
+      expect(r.ok).toBe(true)
+      if (!r.ok) return
+      expect(r.text.startsWith(CRLF)).toBe(true)
+      expect(r.text.length).toBeGreaterThan(CRLF.length)
+      expect(lone(r.text)).toBe(0)
+      expect(ids(r.text)).toEqual(['berlin', 'new'])
+    })
+
+    it('adds the missing separator as CRLF when the last line has no trailing newline', async () => {
+      const noTrailing = CRLF.replace(/\r\n$/, '')
+      const r = await discoverProjects(noTrailing, fakeFs(files({ 'H:/Plugins/New/CMakeLists.txt': '' })))
+      expect(r.ok).toBe(true)
+      if (!r.ok) return
+      expect(lone(r.text)).toBe(0)
+      expect(ids(r.text)).toEqual(['berlin', 'new'])
+    })
+
+    it('keeps CRLF on the Document API fallback path too', async () => {
+      const manifest = 'root: /home/u/plugins\r\nprojects: []\r\n'
+      const r = await discoverProjects(manifest, fakeFs({ '/home/u/plugins/Foo/CMakeLists.txt': '' }))
+      expect(r.ok).toBe(true)
+      if (!r.ok) return
+      expect(lone(r.text)).toBe(0)
+      expect(r.text).toContain('\r\n')
+    })
+
+    it('leaves LF manifests as LF', async () => {
+      const r = await discoverProjects(MANIFEST, fakeFs(files({ 'H:/Plugins/New/CMakeLists.txt': '' })))
+      expect(r.ok && r.text.includes('\r')).toBe(false)
+    })
+  })
+
   it('works with posix roots', async () => {
     const manifest = `root: /home/u/plugins\nprojects: []\n`
     const fs = fakeFs({ '/home/u/plugins/Foo/CMakeLists.txt': '' })

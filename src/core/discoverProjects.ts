@@ -91,6 +91,17 @@ async function findNew(manifest: Manifest, fs: FsPort): Promise<NewEntry[]> {
 
 const STRINGIFY = { flowCollectionPadding: false } as const
 
+/** The manifest's line ending: CRLF when its first line break is one, LF otherwise. */
+function detectEol(text: string): '\r\n' | '\n' {
+  const i = text.indexOf('\n')
+  return i > 0 && text[i - 1] === '\r' ? '\r\n' : '\n'
+}
+
+/** The yaml library always emits LF; convert to the manifest's own line ending. */
+function withEol(text: string, eol: '\r\n' | '\n'): string {
+  return eol === '\n' ? text : text.replace(/\r?\n/g, eol)
+}
+
 /** Serialises entries as block-sequence items (formats inline), the way the manifest is written by hand. */
 function renderItems(entries: object[], indent: string): string {
   const doc = new Document(entries)
@@ -120,8 +131,9 @@ function spliceIntoBlockSeq(text: string, entries: object[]): string | null {
   const lineStart = text.lastIndexOf('\n', last.range[0]) + 1
   const dash = /^(\s*)-/.exec(text.slice(lineStart, last.range[0]))
   if (!dash) return null
-  const block = renderItems(entries, dash[1] ?? '')
-  return text.slice(0, at) + (text[at - 1] === '\n' ? '' : '\n') + block + text.slice(at)
+  const eol = detectEol(text)
+  const block = withEol(renderItems(entries, dash[1] ?? ''), eol)
+  return text.slice(0, at) + (text[at - 1] === '\n' ? '' : eol) + block + text.slice(at)
 }
 
 /** Fallback for an empty or flow-style `projects`: the Document API (comments survive, spacing may normalise). */
@@ -135,7 +147,7 @@ function addWithDocument(text: string, entries: object[]): string {
     }
     doc.addIn(['projects'], node)
   }
-  return doc.toString(STRINGIFY)
+  return withEol(doc.toString(STRINGIFY), detectEol(text))
 }
 
 /**
