@@ -1,4 +1,5 @@
 import { posix, win32 } from 'node:path'
+import { pathKey } from './discoverProjects'
 import { joinPath, type FsPort } from './fs'
 
 /**
@@ -10,10 +11,12 @@ export interface RootHandoverDeps {
   /** Claude Code's history folder: <config>/projects. */
   projectsDir: string
   fs: Pick<FsPort, 'listDir' | 'lstat'>
-  /** Creates the destination folder if needed; rejects instead of overwriting an existing file. */
-  copyNew: (source: string, destination: string) => Promise<void>
-  discover: () => Promise<{ ok: boolean }>
+  /** Creates the destination folder if needed; only ever extends an existing transcript, never diverges it. */
+  copy: (source: string, destination: string) => Promise<void>
+  discover: () => Promise<{ ok: true } | { ok: false; error: string }>
   loadProjects: () => Promise<readonly { id: string; path: string }[]>
+  /** Receives every handover failure; nothing is rethrown. */
+  onError: (error: unknown) => void
 }
 
 export interface RootSession {
@@ -22,6 +25,11 @@ export interface RootSession {
   root: string
   /** Manifest project ids when the session started; anything else is a candidate. */
   knownIds: ReadonlySet<string>
+  /**
+   * Untracked folders that were already buildable when the session started, so it did not create them.
+   * null when they could not be listed: nothing is handed over then.
+   */
+  existingPaths: readonly string[] | null
 }
 
 interface LiveSession extends RootSession {
@@ -88,6 +96,9 @@ export class RootHandover {
 
   private track(work: Promise<void>): Promise<void> {
     const safe: Promise<void> = work
+      .catch((error: unknown) => {
+        this.deps.onError(error)
+      })
       .catch(() => undefined)
       .finally(() => {
         this.pending.delete(safe)
@@ -97,11 +108,13 @@ export class RootHandover {
   }
 
   private async handOver(session: LiveSession, onlyProjectId?: string): Promise<void> {
-    if (session.ambiguous) return
+    if (session.ambiguous || !session.existingPaths) return
+    const existing = new Set(session.existingPaths.map(pathKey))
     // Called before the first await so a renderer refresh right behind a kill shares this run.
-    if (!(await this.deps.discover()).ok) return
+    const discovered = await this.deps.discover()
+    if (!discovered.ok) throw new Error(discovered.error)
     const candidates = (await this.deps.loadProjects()).filter(
-      (p) => !session.knownIds.has(p.id) && isStrictlyInside(session.root, p.path)
+      (p) => !session.knownIds.has(p.id) && !existing.has(pathKey(p.path)) && isStrictlyInside(session.root, p.path)
     )
     const [project] = candidates
     if (!project || candidates.length !== 1) return
@@ -112,7 +125,7 @@ export class RootHandover {
     const source = await this.findTranscript(file)
     // Checked again: another root session may have started while we were waiting.
     if (source === null || session.ambiguous) return
-    await this.deps.copyNew(source, joinPath(this.deps.projectsDir, dirName, file))
+    await this.deps.copy(source, joinPath(this.deps.projectsDir, dirName, file))
   }
 
   /** Searched by file name so the root folder never has to be re-encoded; newest wins if copied before. */

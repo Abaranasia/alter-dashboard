@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { discoverAndPersist, discoverProjects, slugify, type ManifestIo } from '../src/core/discoverProjects'
-import { parseManifest } from '../src/core/manifest'
+import { discoverAndPersist, discoverProjects, listUntrackedBuildable, slugify, type ManifestIo } from '../src/core/discoverProjects'
+import { parseManifest, type Manifest } from '../src/core/manifest'
 import { fakeFs } from './fakeFs'
 
 const ROOT = 'H:/Plugins'
@@ -32,6 +32,30 @@ describe('slugify', () => {
     expect(slugify('My Cool_Plugin!!')).toBe('my-cool-plugin')
     expect(slugify('--Abc--')).toBe('abc')
     expect(slugify('***')).toBe('')
+  })
+})
+
+describe('listUntrackedBuildable', () => {
+  const manifest = (): Manifest => {
+    const r = parseManifest(MANIFEST)
+    if (!r.ok) throw new Error(r.error)
+    return r.manifest
+  }
+
+  it('returns untracked buildable folders only, including unreadable ones', async () => {
+    const fs = fakeFs(
+      files({
+        'H:/Plugins/Alpha/CMakeLists.txt': '',
+        'H:/Plugins/Empty/readme.md': '',
+        'H:/Plugins/Locked/readme.md': ''
+      }),
+      { failList: ['H:/Plugins/Locked'] }
+    )
+    expect(await listUntrackedBuildable(manifest(), fs)).toEqual(['H:/Plugins/Alpha', 'H:/Plugins/Locked'])
+  })
+
+  it('rejects when the plugins folder cannot be listed', async () => {
+    await expect(listUntrackedBuildable(manifest(), fakeFs(files(), { failList: [ROOT] }))).rejects.toThrow('EACCES')
   })
 })
 
