@@ -26,7 +26,7 @@ const MAX_ATTEMPTS = 3
 const isWin32Style = (p: string): boolean => /^[A-Za-z]:|\\/.test(p)
 
 /** Comparison key: win32-style paths ignore case, separator style and trailing separators. */
-function pathKey(p: string): string {
+export function pathKey(p: string): string {
   const trimmed = p.replace(/[\\/]+$/, '')
   return isWin32Style(p) ? trimmed.replace(/\//g, '\\').toLowerCase() : trimmed
 }
@@ -42,14 +42,9 @@ function uniqueId(base: string, taken: Set<string>): string {
 
 type BuildSystem = 'jucer' | 'cmake' | 'both'
 
-/** null when the folder does not look like a JUCE/C++ project (or cannot be read). */
+/** null when the folder does not look like a JUCE/C++ project; rejects when it cannot be read. */
 async function inferBuildSystem(fs: FsPort, dir: string): Promise<BuildSystem | null> {
-  let entries
-  try {
-    entries = await fs.listDir(dir)
-  } catch {
-    return null
-  }
+  const entries = await fs.listDir(dir)
   const files = entries.filter((e) => !e.isDirectory && !e.isSymbolicLink).map((e) => e.name.toLowerCase())
   const jucer = files.some((n) => n.endsWith('.jucer'))
   const cmake = files.includes('cmakelists.txt')
@@ -61,26 +56,38 @@ interface NewEntry extends AddedProject {
   buildSystem: BuildSystem
 }
 
-async function findNew(manifest: Manifest, fs: FsPort): Promise<NewEntry[]> {
+/** Folders under the plugins root that the manifest does not list. Rejects when the root cannot be listed. */
+async function untrackedDirs(manifest: Manifest, fs: FsPort): Promise<{ name: string; path: string }[]> {
   const root = resolvePluginsRoot(manifest)
-  if (!root.ok) return []
-  let children
-  try {
-    children = await fs.listDir(root.root)
-  } catch {
-    return []
-  }
+  if (!root.ok) throw new Error(root.error)
   const known = new Set(manifest.projects.map((p) => pathKey(p.path)))
+  return (await fs.listDir(root.root))
+    .filter((c) => c.isDirectory && !c.isSymbolicLink && !c.name.startsWith('.') && c.name !== 'node_modules')
+    .map((c) => ({ name: c.name, path: joinPath(root.root, c.name) }))
+    .filter((c) => !known.has(pathKey(c.path)))
+}
+
+/**
+ * Paths of the untracked folders that already look buildable; read-only. A folder that cannot be read is
+ * included, so a caller excluding these never mistakes it for a newly created one.
+ */
+export async function listUntrackedBuildable(manifest: Manifest, fs: FsPort): Promise<string[]> {
+  const paths: string[] = []
+  for (const { path } of await untrackedDirs(manifest, fs)) {
+    if (await inferBuildSystem(fs, path).catch(() => 'unreadable')) paths.push(path)
+  }
+  return paths
+}
+
+async function findNew(manifest: Manifest, fs: FsPort): Promise<NewEntry[]> {
+  const children = await untrackedDirs(manifest, fs).catch(() => [])
   const taken = new Set(manifest.projects.map((p) => p.id))
   const found: NewEntry[] = []
   for (const child of children) {
-    if (!child.isDirectory || child.isSymbolicLink) continue
-    if (child.name.startsWith('.') || child.name === 'node_modules') continue
-    const path = joinPath(root.root, child.name)
-    if (known.has(pathKey(path))) continue
+    const { path } = child
     const base = slugify(child.name)
     if (!ID_PATTERN.test(base)) continue
-    const buildSystem = await inferBuildSystem(fs, path)
+    const buildSystem = await inferBuildSystem(fs, path).catch(() => null)
     if (!buildSystem) continue
     const id = uniqueId(base, taken)
     taken.add(id)

@@ -12,7 +12,7 @@ import { readRoadmap } from '../core/roadmap'
 import { findLatestStandalone, launchLatestStandalone } from '../core/standaloneBuild'
 import { findLatestVst3, resolveVst3ForValidation } from '../core/vst3Build'
 import { resolvePluginsRoot } from '../core/pluginsRoot'
-import { discoverAndPersist } from '../core/discoverProjects'
+import { discoverAndPersist, listUntrackedBuildable } from '../core/discoverProjects'
 import { createDiscoveryReport } from '../core/discoveryReport'
 import { RootHandover } from '../core/rootHandover'
 import { loadManifest, type Project } from '../core/manifest'
@@ -28,7 +28,7 @@ import { BuildGuard, teardownSessions } from './buildGuard'
 import { shouldTeardownOnNavigation } from './rendererLifecycle'
 import { buildBuildPlan, checkBuildTarget, isInside } from './buildCommand'
 import { buildAgentPlan, buildRootAgentPlan } from './terminalCommand'
-import { claudeProjectsDir, copyNewFile } from './nodeTranscripts'
+import { claudeProjectsDir, copyTranscript } from './nodeTranscripts'
 import { createQuitGate } from './quitGate'
 import { buildValidatePlan } from './validateCommand'
 import { locatePluginval } from '../core/pluginvalLocator'
@@ -78,12 +78,14 @@ const discovery = createDiscoveryReport(() => discoverAndPersist({ fs: nodeFs, m
 const rootHandover = new RootHandover({
   projectsDir: claudeProjectsDir(process.env, homedir()),
   fs: nodeFs,
-  copyNew: copyNewFile,
+  copy: copyTranscript,
   discover: discovery.discover,
   loadProjects: async () => {
     const m = await loadProjects()
-    return m.ok ? m.manifest.projects : []
-  }
+    if (!m.ok) throw new Error(m.error)
+    return m.manifest.projects
+  },
+  onError: (error) => console.error('[root-handover] failed:', error)
 })
 /** Longest a quit waits for a root conversation to be handed over. */
 const HANDOVER_QUIT_TIMEOUT_MS = 3000
@@ -262,11 +264,16 @@ function registerIpc(): void {
     const root = resolvePluginsRoot(m.manifest)
     if (!root.ok) return root
     if (!existsSync(root.root)) return { ok: false, error: `Path does not exist: ${root.root}` }
+    // Listed before the agent can create anything; start() below stays synchronous with the spawn.
+    const existingPaths = await listUntrackedBuildable(m.manifest, nodeFs).catch((error: unknown) => {
+      console.error('[root-handover] cannot list the plugins folder, this session will not be handed over:', error)
+      return null
+    })
     try {
       const claudeId = randomUUID()
       const sessionId = sessions.start(buildRootAgentPlan(claudeId, process.env), root.root)
       const knownIds = new Set(m.manifest.projects.map((p) => p.id))
-      rootHandover.start(sessionId, { claudeId, root: root.root, knownIds })
+      rootHandover.start(sessionId, { claudeId, root: root.root, knownIds, existingPaths })
       return { ok: true, sessionId, title: 'Plugins agent' }
     } catch (err) {
       return { ok: false, error: `Failed to start terminal: ${(err as Error).message}` }

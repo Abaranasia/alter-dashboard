@@ -14,23 +14,25 @@ const old = { id: 'old', path: 'C:/plugins/Old' }
 function setup(opts: { files?: Record<string, string>; projects?: { id: string; path: string }[] } = {}) {
   const copies: [string, string][] = []
   const state = { projects: opts.projects ?? [old, verb], discoveries: 0, discoverOk: true, copyError: false }
+  const errors: string[] = []
   const deps: RootHandoverDeps = {
     projectsDir: PROJECTS,
     fs: fakeFs(opts.files ?? { [SOURCE]: 'chat' }),
-    copyNew: async (source, destination) => {
-      if (state.copyError) throw new Error('EEXIST')
+    copy: async (source, destination) => {
+      if (state.copyError) throw new Error('EPERM')
       copies.push([source, destination])
     },
     discover: async () => {
       state.discoveries++
-      return { ok: state.discoverOk }
+      return state.discoverOk ? { ok: true } : { ok: false, error: 'bad manifest' }
     },
-    loadProjects: async () => state.projects
+    loadProjects: async () => state.projects,
+    onError: (error) => errors.push((error as Error).message)
   }
   const handover = new RootHandover(deps)
-  const start = (pty = 'pty-1', claudeId = ID, known = ['old']): void =>
-    handover.start(pty, { claudeId, root: ROOT, knownIds: new Set(known) })
-  return { handover, start, copies, state }
+  const start = (pty = 'pty-1', claudeId = ID, known = ['old'], existing: string[] | null = []): void =>
+    handover.start(pty, { claudeId, root: ROOT, knownIds: new Set(known), existingPaths: existing })
+  return { handover, start, copies, state, errors }
 }
 
 describe('encodeProjectDir', () => {
@@ -110,6 +112,44 @@ describe('RootHandover', () => {
     t.state.discoverOk = false
     t.start('pty-2')
     await t.handover.end('pty-2')
+    expect(t.copies).toEqual([])
+    expect(t.errors).toEqual(['EPERM', 'bad manifest'])
+  })
+
+  it('never rejects when the error sink itself throws', async () => {
+    const handover = new RootHandover({
+      projectsDir: PROJECTS,
+      fs: fakeFs({}),
+      copy: async () => undefined,
+      discover: async () => ({ ok: false, error: 'x' }),
+      loadProjects: async () => [],
+      onError: () => {
+        throw new Error('sink')
+      }
+    })
+    handover.start('pty-1', { claudeId: ID, root: ROOT, knownIds: new Set(), existingPaths: [] })
+    await expect(handover.end('pty-1')).resolves.toBeUndefined()
+  })
+
+  it('ignores a folder that was already buildable when the session started, whatever its case', async () => {
+    const t = setup()
+    t.start('pty-1', ID, ['old'], ['c:\\PLUGINS\\verb'])
+    await t.handover.end('pty-1')
+    expect(t.copies).toEqual([])
+  })
+
+  it('picks the scaffolded project next to an already existing untracked one', async () => {
+    const t = setup({ projects: [old, { id: 'delay', path: 'C:/plugins/Delay' }, verb] })
+    t.start('pty-1', ID, ['old'], ['C:/plugins/Delay'])
+    await t.handover.end('pty-1')
+    expect(t.copies).toEqual([[SOURCE, DEST]])
+  })
+
+  it('hands nothing over when the folders existing at start could not be listed', async () => {
+    const t = setup()
+    t.start('pty-1', ID, ['old'], null)
+    await t.handover.beforeProjectStart('verb')
+    await t.handover.end('pty-1')
     expect(t.copies).toEqual([])
   })
 
