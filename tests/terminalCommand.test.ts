@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { AGENT_SCRIPT, buildAgentPlan, encodePowerShell } from '../src/main/terminalCommand'
+import { AGENT_SCRIPT, buildAgentPlan, buildRootAgentPlan, encodePowerShell } from '../src/main/terminalCommand'
 
 describe('buildAgentPlan', () => {
   it('uses a fixed script and never embeds the task in the command line', () => {
@@ -45,5 +45,24 @@ describe('buildAgentPlan', () => {
       expect(script).toBe(AGENT_SCRIPT)
       expect(script).not.toContain('secret-task-value')
     })
+  })
+})
+
+describe('buildRootAgentPlan', () => {
+  it('passes the session id through the environment to the same fixed script', () => {
+    const plan = buildRootAgentPlan('uuid-1', { PATH: 'x', ALTER_TASK: 'stale' })
+    expect(plan.args).toContain(encodePowerShell(AGENT_SCRIPT))
+    expect(plan.args.join(' ')).not.toContain('uuid-1')
+    expect(plan.env['ALTER_SESSION_ID']).toBe('uuid-1')
+    expect(plan.env['ALTER_TASK']).toBeUndefined()
+  })
+
+  it('starts a blank chat with that id, never resuming', () => {
+    const branch = AGENT_SCRIPT.split('} elseif ($env:ALTER_SESSION_ID) {')[1]?.split('} else {')[0]
+    expect(branch?.trim()).toBe('claude --session-id $env:ALTER_SESSION_ID')
+  })
+
+  it('keeps project tabs free of an inherited session id', () => {
+    expect(buildAgentPlan(undefined, { ALTER_SESSION_ID: 'stale' }).env['ALTER_SESSION_ID']).toBeUndefined()
   })
 })

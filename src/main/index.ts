@@ -1,7 +1,9 @@
 import { app, BrowserWindow, ipcMain, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
 import { execFile } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { readFile, realpath, rename, writeFile, unlink } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { readGitStatus, type GitRunner } from '../core/git'
@@ -11,7 +13,8 @@ import { findLatestStandalone, launchLatestStandalone } from '../core/standalone
 import { findLatestVst3, resolveVst3ForValidation } from '../core/vst3Build'
 import { resolvePluginsRoot } from '../core/pluginsRoot'
 import { discoverAndPersist } from '../core/discoverProjects'
-import { singleFlight } from '../core/singleFlight'
+import { createDiscoveryReport } from '../core/discoveryReport'
+import { RootHandover } from '../core/rootHandover'
 import { loadManifest, type Project } from '../core/manifest'
 import { CHANNELS, toPluginBuildResult, toStandaloneBuildResult, type PluginBuildResult, type StandaloneBuildResult, type OpenspecReadResult, type DiscoverProjectsResult, type OverviewResult, type RoadmapReadResult, type SimpleResult, type StartResult, type StartRootResult } from '../shared/ipc'
 import type { ScreenshotResult } from '../shared/ipc'
@@ -24,7 +27,9 @@ import { PtySessions } from './sessions'
 import { BuildGuard, teardownSessions } from './buildGuard'
 import { shouldTeardownOnNavigation } from './rendererLifecycle'
 import { buildBuildPlan, checkBuildTarget, isInside } from './buildCommand'
-import { buildAgentPlan } from './terminalCommand'
+import { buildAgentPlan, buildRootAgentPlan } from './terminalCommand'
+import { claudeProjectsDir, copyNewFile } from './nodeTranscripts'
+import { createQuitGate } from './quitGate'
 import { buildValidatePlan } from './validateCommand'
 import { locatePluginval } from '../core/pluginvalLocator'
 import { nodeLocatorPorts } from './pluginvalPorts'
@@ -69,6 +74,20 @@ async function findProject(id: string): Promise<Project | null> {
   return m.ok ? (m.manifest.projects.find((p) => p.id === id) ?? null) : null
 }
 
+const discovery = createDiscoveryReport(() => discoverAndPersist({ fs: nodeFs, manifest: manifestIo }))
+const rootHandover = new RootHandover({
+  projectsDir: claudeProjectsDir(process.env, homedir()),
+  fs: nodeFs,
+  copyNew: copyNewFile,
+  discover: discovery.discover,
+  loadProjects: async () => {
+    const m = await loadProjects()
+    return m.ok ? m.manifest.projects : []
+  }
+})
+/** Longest a quit waits for a root conversation to be handed over. */
+const HANDOVER_QUIT_TIMEOUT_MS = 3000
+
 let mainWindow: BrowserWindow | null = null
 const builds = new BuildGuard()
 /** Sibling guard for pluginval runs: same one-at-a-time rule per project, validation markers. */
@@ -96,6 +115,7 @@ const sessions = new PtySessions({
   exit: (sessionId, exitCode) => {
     builds.end(sessionId)
     validations.end(sessionId)
+    void rootHandover.end(sessionId)
     sendToRenderer(CHANNELS.terminalExit, { sessionId, exitCode })
   }
 })
@@ -138,11 +158,10 @@ function registerIpc(): void {
   })
 
   // Global refresh: no renderer input; main scans the plugins folder and appends untracked projects to plugins.yaml.
-  // Overlapping calls (a double-clicked refresh) share one run so they never race on the same temp file.
-  const discoverOnce = singleFlight(() => discoverAndPersist({ fs: nodeFs, manifest: manifestIo }))
+  // Overlapping calls (a double-clicked refresh, a root handover) share one run so they never race on the same temp file.
   ipcMain.handle(CHANNELS.discoverProjects, async (e): Promise<DiscoverProjectsResult> => {
     if (!trusted(e)) return { ok: false, error: 'untrusted sender' }
-    return discoverOnce()
+    return discovery.report()
   })
 
   ipcMain.handle(CHANNELS.openFolder, async (e, raw): Promise<SimpleResult> => {
@@ -224,6 +243,8 @@ function registerIpc(): void {
     const project = await findProject(parsed.data.projectId)
     if (!project) return { ok: false, error: 'unknown project' }
     if (!existsSync(project.path)) return { ok: false, error: `Path does not exist: ${project.path}` }
+    // A root session may hold the conversation that created this project; bring it over first.
+    await rootHandover.beforeProjectStart(project.id)
     try {
       const plan = buildAgentPlan(parsed.data.task, process.env)
       const sessionId = sessions.start(plan, project.path)
@@ -242,7 +263,10 @@ function registerIpc(): void {
     if (!root.ok) return root
     if (!existsSync(root.root)) return { ok: false, error: `Path does not exist: ${root.root}` }
     try {
-      const sessionId = sessions.start(buildAgentPlan(undefined, process.env), root.root)
+      const claudeId = randomUUID()
+      const sessionId = sessions.start(buildRootAgentPlan(claudeId, process.env), root.root)
+      const knownIds = new Set(m.manifest.projects.map((p) => p.id))
+      rootHandover.start(sessionId, { claudeId, root: root.root, knownIds })
       return { ok: true, sessionId, title: 'Plugins agent' }
     } catch (err) {
       return { ok: false, error: `Failed to start terminal: ${(err as Error).message}` }
@@ -313,6 +337,7 @@ function registerIpc(): void {
     builds.end(p.data.sessionId)
     validations.end(p.data.sessionId)
     sessions.kill(p.data.sessionId)
+    void rootHandover.end(p.data.sessionId)
   })
 }
 
@@ -320,6 +345,7 @@ function registerIpc(): void {
 const endAllSessions = (): void => {
   teardownSessions(sessions, builds)
   validations.endAll()
+  void rootHandover.endAll()
 }
 
 function createWindow(): void {
@@ -373,9 +399,16 @@ if (process.env['ALTER_PTY_SMOKE'] === '1') {
       if (BrowserWindow.getAllWindows().length === 0) createWindow()
     })
   })
-  app.on('before-quit', () => {
+  const holdQuitForHandover = createQuitGate({
+    hasWork: () => rootHandover.busy,
+    flush: () => rootHandover.endAll(),
+    quit: () => app.quit(),
+    timeoutMs: HANDOVER_QUIT_TIMEOUT_MS
+  })
+  app.on('before-quit', (event) => {
     captureAbort.abort()
     endAllSessions()
+    holdQuitForHandover(event)
   })
   app.on('window-all-closed', () => {
     endAllSessions()
