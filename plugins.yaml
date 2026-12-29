@@ -46,3 +46,15 @@ projects:
     build:
       tool: msbuild
       file: Builds/VisualStudio2026/Millenia.sln
+  - id: cartographer
+    name: Cartographer
+    path: H:\Proyectos\Juce\Plugins\Cartographer
+    stage: idea
+    formats: [VST3]
+    buildSystem: cmake
+  - id: nisyandan
+    name: Nisyandan
+    path: H:\Proyectos\Juce\Plugins\Nisyandan
+    stage: idea
+    formats: [VST3]
+    buildSystem: cmake
