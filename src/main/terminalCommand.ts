@@ -10,6 +10,8 @@ export interface SpawnPlan {
 }
 
 export const TASK_ENV = 'ALTER_TASK'
+/** Set only for root sessions: the id of the blank conversation to open, so it can be handed over later. */
+export const SESSION_ID_ENV = 'ALTER_SESSION_ID'
 
 // Fixed script (no interpolation). Windows PowerShell 5.1 mangles embedded
 // double quotes when passing args to native commands, so escape them there.
@@ -22,6 +24,8 @@ const SCRIPT = [
   'if ($t) {',
   "  if ($PSVersionTable.PSVersion.Major -lt 7) { $t = $t -replace '\"', '\\\"' }",
   '  claude $t',
+  '} elseif ($env:ALTER_SESSION_ID) {',
+  '  claude --session-id $env:ALTER_SESSION_ID',
   '} else {',
   '  $sw = [System.Diagnostics.Stopwatch]::StartNew()',
   '  claude --continue',
@@ -39,13 +43,22 @@ export function buildAgentPlan(
   shell = 'powershell.exe'
 ): SpawnPlan {
   const env: Record<string, string> = {}
-  for (const [k, v] of Object.entries(baseEnv)) if (v !== undefined && k !== TASK_ENV) env[k] = v
+  for (const [k, v] of Object.entries(baseEnv)) {
+    if (v !== undefined && k !== TASK_ENV && k !== SESSION_ID_ENV) env[k] = v
+  }
   if (task !== undefined) env[TASK_ENV] = task
   return {
     file: shell,
     args: ['-NoLogo', '-NoExit', '-EncodedCommand', encodePowerShell(SCRIPT)],
     env
   }
+}
+
+/** A blank conversation with a known id; never resumes an older one. */
+export function buildRootAgentPlan(sessionUuid: string, baseEnv: NodeJS.ProcessEnv, shell?: string): SpawnPlan {
+  const plan = buildAgentPlan(undefined, baseEnv, shell)
+  plan.env[SESSION_ID_ENV] = sessionUuid
+  return plan
 }
 
 export const AGENT_SCRIPT = SCRIPT
