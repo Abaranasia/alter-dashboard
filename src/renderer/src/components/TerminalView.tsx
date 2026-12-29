@@ -7,6 +7,7 @@ import { terminalStore } from '../terminalStore'
 export function TerminalView({ sessionId, active }: { sessionId: string; active: boolean }) {
   const host = useRef<HTMLDivElement>(null)
   const fitRef = useRef<FitAddon | null>(null)
+  const termRef = useRef<Terminal | null>(null)
 
   useEffect(() => {
     const el = host.current
@@ -19,6 +20,7 @@ export function TerminalView({ sessionId, active }: { sessionId: string; active:
     })
     const fit = new FitAddon()
     fitRef.current = fit
+    termRef.current = term
     term.loadAddon(fit)
     term.open(el)
 
@@ -42,7 +44,10 @@ export function TerminalView({ sessionId, active }: { sessionId: string; active:
   }, [sessionId])
 
   useEffect(() => {
-    if (active) fitRef.current?.fit()
+    if (!active) return
+    fitRef.current?.fit()
+    // Ready to type right after switching to the tab.
+    termRef.current?.focus()
   }, [active])
 
   return <div ref={host} className="terminal-host" style={{ display: active ? 'block' : 'none' }} />
