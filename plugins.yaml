@@ -58,3 +58,9 @@ projects:
     stage: idea
     formats: [VST3]
     buildSystem: cmake
+  - id: strata
+    name: Strata
+    path: H:\Proyectos\Juce\Plugins\Strata
+    stage: idea
+    formats: [VST3, Standalone]
+    buildSystem: cmake
